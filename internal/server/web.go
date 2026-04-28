@@ -25,6 +25,46 @@ var tgBot *telegram.Bot
 var sessions = make(map[string]*agent.Agent)
 var sessionMutex sync.Mutex
 
+// liveConfigMu protects hot-reloaded config values.
+var liveConfigMu sync.RWMutex
+var liveConfigLastMod time.Time
+
+// applyLiveConfig reads ~/.eva/config.json and updates runtime state.
+func applyLiveConfig(cfgPath string, firstLoad bool) {
+	info, err := os.Stat(cfgPath)
+	if err != nil {
+		return
+	}
+	if !firstLoad && !info.ModTime().After(liveConfigLastMod) {
+		return
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return
+	}
+	var tmp map[string]any
+	if json.Unmarshal(data, &tmp) != nil {
+		return
+	}
+	liveConfigMu.Lock()
+	defer liveConfigMu.Unlock()
+	liveConfigLastMod = info.ModTime()
+	if v, ok := tmp["terminal_enabled"].(bool); ok {
+		terminalEnabled = v
+	}
+	if !firstLoad {
+		log.Println("[CONFIG] Configuração recarregada automaticamente")
+	}
+}
+
+// watchConfig polls ~/.eva/config.json and hot-reloads on change.
+func watchConfig(cfgPath string) {
+	for {
+		time.Sleep(5 * time.Second)
+		applyLiveConfig(cfgPath, false)
+	}
+}
+
 // Run is the main entry point: parse args and dispatch.
 func Run(args []string, webFS embed.FS) error {
 	cfg, err := ParseArgs(args)
@@ -70,6 +110,12 @@ func Run(args []string, webFS embed.FS) error {
 			}
 			if v, ok := tmp["verbose"].(bool); ok {
 				cfg.Verbose = v
+			}
+			// terminal_enabled in config file overrides default (but CLI flag takes precedence)
+			if !cfg.TerminalEnabled {
+				if v, ok := tmp["terminal_enabled"].(bool); ok {
+					cfg.TerminalEnabled = v
+				}
 			}
 		}
 	}
@@ -160,6 +206,16 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 	terminalEnabled = enableTerminal
 	killExistingEvaOnPort(port)
 
+	// Hot-reload de ~/.eva/config.json
+	home, _ := os.UserHomeDir()
+	cfgPath := filepath.Join(home, ".eva", "config.json")
+	applyLiveConfig(cfgPath, true) // aplica imediatamente (terminal_enabled sobrescreve flag se já carregado)
+	if enableTerminal {
+		// flag CLI tem precedência — garantir que não seja revertida pelo config
+		terminalEnabled = true
+	}
+	go watchConfig(cfgPath)
+
 	logFile, err := os.OpenFile("/tmp/eva.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err == nil {
 		log.SetOutput(logFile)
@@ -217,19 +273,33 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			return
 		}
 		home, _ := os.UserHomeDir()
-		os.MkdirAll(filepath.Join(home, ".eva"), 0755)
-		cfg := map[string]any{
-			"firecrawl":     r.FormValue("firecrawl"),
-			"perm_internet": r.FormValue("perm_internet") == "true",
-			"perm_read":     r.FormValue("perm_read") == "true",
-			"perm_write":    r.FormValue("perm_write") == "true",
-			"perm_delete":   r.FormValue("perm_delete") == "true",
-			"perm_exec":     r.FormValue("perm_exec") == "true",
-			"perm_root":     r.FormValue("perm_root") == "true",
-			"verbose":       r.FormValue("verbose") == "true",
+		cfgDir := filepath.Join(home, ".eva")
+		os.MkdirAll(cfgDir, 0755)
+
+		// Preserva terminal_enabled existente (só editável manualmente)
+		terminalEnabled := false
+		if existing, err := os.ReadFile(filepath.Join(cfgDir, "config.json")); err == nil {
+			var tmp map[string]any
+			if json.Unmarshal(existing, &tmp) == nil {
+				if v, ok := tmp["terminal_enabled"].(bool); ok {
+					terminalEnabled = v
+				}
+			}
 		}
-		data, _ := json.Marshal(cfg)
-		os.WriteFile(filepath.Join(home, ".eva", "config.json"), data, 0644)
+
+		cfg := map[string]any{
+			"firecrawl":        r.FormValue("firecrawl"),
+			"perm_internet":    r.FormValue("perm_internet") == "true",
+			"perm_read":        r.FormValue("perm_read") == "true",
+			"perm_write":       r.FormValue("perm_write") == "true",
+			"perm_delete":      r.FormValue("perm_delete") == "true",
+			"perm_exec":        r.FormValue("perm_exec") == "true",
+			"perm_root":        r.FormValue("perm_root") == "true",
+			"verbose":          r.FormValue("verbose") == "true",
+			"terminal_enabled": terminalEnabled,
+		}
+		data, _ := json.MarshalIndent(cfg, "", "  ")
+		os.WriteFile(filepath.Join(cfgDir, "config.json"), data, 0644)
 		w.Write([]byte(`{"ok":true}`))
 	})
 

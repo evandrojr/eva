@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -90,7 +91,7 @@ Options:
   -web         Web UI
   -lan         Serve on LAN (all interfaces)
   -port        Web port (default 11313)
-  -install     Install as systemd service
+  -install     Install as systemd service (requires root)
   -y           Skip confirmation
   -h           Help`)
 }
@@ -130,44 +131,112 @@ func SetupAPIKeys() error {
 	return nil
 }
 
+const evaUser = "eva"
+const evaHome = "/var/lib/eva"
+const evaBin = "/usr/local/bin/eva"
+
 func InstallService(port string) error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("service install only supported on Linux")
 	}
+	if os.Getuid() != 0 {
+		return fmt.Errorf("instalaçāo como serviço requer root — execute com sudo")
+	}
 
+	// ── 1. Criar usuário de sistema 'eva' se não existir ─────────────────────
+	if err := run("id", "-u", evaUser); err != nil {
+		fmt.Printf("Criando usuário de sistema '%s'...\n", evaUser)
+		if err := run("useradd",
+			"--system",
+			"--no-create-home",
+			"--home-dir", evaHome,
+			"--shell", "/sbin/nologin",
+			"--comment", "EVA AI Agent",
+			evaUser,
+		); err != nil {
+			return fmt.Errorf("criar usuário %s: %w", evaUser, err)
+		}
+	} else {
+		fmt.Printf("Usuário '%s' já existe.\n", evaUser)
+	}
+
+	// ── 2. Criar diretório home do usuário eva ────────────────────────────────
+	if err := os.MkdirAll(evaHome, 0750); err != nil {
+		return fmt.Errorf("criar %s: %w", evaHome, err)
+	}
+	if err := run("chown", evaUser+":"+evaUser, evaHome); err != nil {
+		return fmt.Errorf("chown %s: %w", evaHome, err)
+	}
+	fmt.Printf("Diretório home: %s\n", evaHome)
+
+	// ── 3. Copiar binário para /usr/local/bin/eva ────────────────────────────
 	execPath, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("erro ao obter caminho do executável: %w", err)
+		return fmt.Errorf("obter caminho do executável: %w", err)
 	}
 	execPath, _ = filepath.Abs(execPath)
-	workDir := filepath.Dir(execPath)
 
-	username := os.Getenv("SUDO_USER")
-	if username == "" {
-		username = "root"
+	if execPath != evaBin {
+		data, err := os.ReadFile(execPath)
+		if err != nil {
+			return fmt.Errorf("ler binário: %w", err)
+		}
+		if err := os.WriteFile(evaBin, data, 0755); err != nil {
+			return fmt.Errorf("copiar binário para %s: %w", evaBin, err)
+		}
+		fmt.Printf("Binário instalado: %s\n", evaBin)
 	}
 
-	service := fmt.Sprintf(`[Unit]
-Description=EVA AI Agent Web
+	// ── 4. Criar unit systemd ────────────────────────────────────────────────
+	unit := fmt.Sprintf(`[Unit]
+Description=EVA - Agente de IA
 After=network.target
 
 [Service]
 Type=simple
 User=%s
+Group=%s
 WorkingDirectory=%s
+Environment=HOME=%s
 ExecStart=%s -web -lan -port %s
 Restart=always
-RestartSec=3
+RestartSec=5
+NoNewPrivileges=true
 
 [Install]
 WantedBy=multi-user.target
-`, username, workDir, execPath, port)
+`, evaUser, evaUser, evaHome, evaHome, evaBin, port)
 
-	path := "/etc/systemd/system/eva.service"
-	if err := os.WriteFile(path, []byte(service), 0644); err != nil {
-		return fmt.Errorf("write service file: %w", err)
+	unitPath := "/etc/systemd/system/eva.service"
+	if err := os.WriteFile(unitPath, []byte(unit), 0644); err != nil {
+		return fmt.Errorf("escrever unit: %w", err)
+	}
+	fmt.Printf("Unit instalada: %s\n", unitPath)
+
+	// ── 5. Recarregar systemd e habilitar serviço ────────────────────────────
+	if err := run("systemctl", "daemon-reload"); err != nil {
+		return fmt.Errorf("systemctl daemon-reload: %w", err)
+	}
+	if err := run("systemctl", "enable", "eva"); err != nil {
+		return fmt.Errorf("systemctl enable: %w", err)
 	}
 
-	fmt.Printf("Service installed: %s\n", path)
+	fmt.Println()
+	fmt.Println("✅ Serviço EVA instalado com sucesso!")
+	fmt.Printf("   Usuário: %s (sem shell, sem login)\n", evaUser)
+	fmt.Printf("   Home:    %s\n", evaHome)
+	fmt.Printf("   Binário: %s\n", evaBin)
+	fmt.Println()
+	fmt.Println("Para iniciar:  sudo systemctl start eva")
+	fmt.Println("Para status:   sudo systemctl status eva")
+	fmt.Println("Para logs:     sudo journalctl -u eva -f")
 	return nil
+}
+
+// run executa um comando externo, descartando stdout mas preservando stderr.
+func run(name string, args ...string) error {
+	cmd := exec.Command(name, args...)
+	cmd.Stdout = nil
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
 }
