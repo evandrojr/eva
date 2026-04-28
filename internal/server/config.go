@@ -143,13 +143,19 @@ func InstallService(port string) error {
 		return fmt.Errorf("instalaçāo como serviço requer root — execute com sudo")
 	}
 
+	// ── 0. Parar serviço se estiver rodando (libera binário e usuário) ────────
+	if run("systemctl", "is-active", "--quiet", "eva") == nil {
+		fmt.Println("Parando serviço EVA em execução...")
+		run("systemctl", "stop", "eva")
+	}
+
 	// ── 1. Criar usuário de sistema 'eva' se não existir ─────────────────────
 	if err := run("id", "-u", evaUser); err != nil {
 		fmt.Printf("Criando usuário de sistema '%s'...\n", evaUser)
 		if err := run("useradd",
-			"-r",           // system user
-			"-M",           // não criar home automaticamente
-			"-d", evaHome,  // home dir no passwd
+			"-r",          // system user
+			"-M",          // não criar home automaticamente
+			"-d", evaHome, // home dir no passwd
 			"-s", "/sbin/nologin",
 			"-c", "EVA AI Agent",
 			evaUser,
@@ -158,7 +164,6 @@ func InstallService(port string) error {
 		}
 	} else {
 		fmt.Printf("Usuário '%s' já existe — corrigindo home dir...\n", evaUser)
-		// Garante que o home no passwd aponta para evaHome
 		run("usermod", "-d", evaHome, evaUser)
 	}
 
@@ -173,7 +178,7 @@ func InstallService(port string) error {
 	fmt.Printf("Diretório home: %s\n", evaHome)
 	fmt.Printf("Configs em:    %s\n", evaDataDir)
 
-	// ── 3. Copiar binário para /usr/local/bin/eva ────────────────────────────
+	// ── 3. Copiar binário via rename atômico (evita "text file busy") ─────────
 	execPath, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("obter caminho do executável: %w", err)
@@ -185,8 +190,13 @@ func InstallService(port string) error {
 		if err != nil {
 			return fmt.Errorf("ler binário: %w", err)
 		}
-		if err := os.WriteFile(evaBin, data, 0755); err != nil {
-			return fmt.Errorf("copiar binário para %s: %w", evaBin, err)
+		tmp := evaBin + ".new"
+		if err := os.WriteFile(tmp, data, 0755); err != nil {
+			return fmt.Errorf("escrever binário temporário: %w", err)
+		}
+		if err := os.Rename(tmp, evaBin); err != nil {
+			os.Remove(tmp)
+			return fmt.Errorf("instalar binário: %w", err)
 		}
 		fmt.Printf("Binário instalado: %s\n", evaBin)
 	}
