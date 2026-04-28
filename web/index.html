@@ -3,16 +3,35 @@
 <head>
         <meta charset="UTF-8">
         <title>EVA</title>
+        <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
         <style>
-                * { box-sizing: border-box; margin: 0; padding: 0; }
-                body { font-family: system-ui; background: #0f0f1a; color: #eee; padding: 20px; min-height: 100vh; }
-                .container { max-width: 1000px; margin: 0 auto }
+                * { box-sizing: border-box; margin:0; padding:0; }
+                body { font-family: system-ui; background: #0f0f1a; color: #eee; min-height: 100vh; display: flex; }
+                
+                /* Menu Lateral */
+                .sidebar { width: 260px; background: #1a1a2e; border-right: 1px solid #2a2a4e; padding: 20px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
+                .sidebar h2 { color: #00d4ff; font-size: 20px; margin-bottom: 8px; }
+                .sidebar button { padding: 10px 16px; background: #2a2a4e; border: 1px solid #3a3a5e; color: #eee; border-radius: 8px; cursor: pointer; font-size: 14px; transition: all 0.2s; text-align: left; }
+                .sidebar button:hover { border-color: #00d4ff; background: #2a2a4e; }
+                .sidebar button.active { background: #00d4ff; color: #0f0f1a; border-color: #00d4ff; }
+                .conversations { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+                .conversation { padding: 10px 14px; background: #2a2a4e; border-radius: 8px; cursor: pointer; border: 1px solid #3a3a5e; transition: all 0.2s; }
+                .conversation:hover { border-color: #00d4ff; }
+                .conversation.active { border-color: #00d4ff; background: #1a1a2e; }
+                .conv-time { font-size: 11px; color: #888; margin-bottom: 3px; }
+                .conv-title { font-size: 13px; color: #ccc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+                
+                /* Conteúdo Principal */
+                .main { flex: 1; padding: 20px; overflow-y: auto; }
+                .container { max-width: 1000px; margin: 0 auto; }
                 h1 { color: #00d4ff; margin-bottom: 20px; font-size: 28px; }
+                
                 .tabs { display: flex; gap: 8px; margin-bottom: 20px; }
                 .tab { padding: 10px 24px; background: #1a1a2e; border: 1px solid #2a2a4e; color: #888; cursor: pointer; border-radius: 8px; font-size: 14px; transition: all 0.2s; }
                 .tab:hover { border-color: #00d4ff; color: #fff; }
                 .tab.active { background: #00d4ff; color: #0f0f1a; border-color: #00d4ff; }
-                .cmd { width: 100%; padding: 14px 16px; border-radius: 8px; border: 1px solid #2a2a4e; margin-bottom: 12px; font-size: 15px; outline: none; transition: border-color 0.2s; }
+                
+                .cmd { width: 100%; padding: 14px 16px; border-radius: 8px; border: 1px solid #2a2a4e; margin-bottom: 12px; font-size: 15px; outline: none; transition: border-color 0.2s; background: #1a1a2e; color: #eee; }
                 .cmd:focus { border-color: #00d4ff; }
                 .cmd-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
                 .cmd-row input[name="command"] { flex: 1; margin-bottom: 0; }
@@ -20,9 +39,29 @@
                 button { padding: 12px 28px; border-radius: 8px; border: none; background: #00d4ff; color: #0f0f1a; cursor: pointer; font-weight: 600; font-size: 14px; transition: all 0.2s; }
                 button:hover { background: #00b8e6; transform: translateY(-1px); }
                 button:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
-                #ai-messages { background: #1a1a2e; padding: 16px; border-radius: 8px; margin-bottom: 16px; min-height: 200px; max-height: 350px; overflow-y: auto; font-family: monospace; font-size: 13px; border: 1px solid #2a2a4e; }
-                .ai-user { color: #00d4ff; font-weight: 600; margin-bottom: 8px; }
-                .ai-assistant { color: #a8d4a8; white-space: pre-wrap; line-height: 1.5; }
+                
+                #ai-messages { background: #1a1a2e; padding: 16px; border-radius: 8px; margin-bottom: 16px; min-height: 400px; max-height: 700px; overflow-y: scroll; border: 1px solid #2a2a4e; display: flex; flex-direction: column; gap: 12px; }
+                .msg-row { display: flex; gap: 10px; align-items: flex-start; }
+                .msg-row.user { flex-direction: row-reverse; }
+                .msg-avatar { font-size: 22px; flex-shrink: 0; margin-top: 2px; }
+                .msg-bubble { max-width: 85%; padding: 10px 14px; border-radius: 12px; line-height: 1.6; font-size: 14px; }
+                .msg-row.user .msg-bubble { background: #00d4ff22; border: 1px solid #00d4ff44; color: #e0f7ff; font-family: system-ui; }
+                .msg-row.assistant .msg-bubble { background: #1e2a1e; border: 1px solid #2a4a2a; color: #c8e6c9; font-family: system-ui; }
+                /* Markdown styles inside bubbles */
+                .msg-bubble p { margin-bottom: 8px; }
+                .msg-bubble p:last-child { margin-bottom: 0; }
+                .msg-bubble code { background: #0f0f1a; padding: 2px 5px; border-radius: 4px; font-family: monospace; font-size: 12px; color: #00d4ff; }
+                .msg-bubble pre { background: #0f0f1a; padding: 10px; border-radius: 6px; overflow-x: auto; margin: 8px 0; }
+                .msg-bubble pre code { background: none; padding: 0; color: #a8d4a8; font-size: 12px; }
+                .msg-bubble ul, .msg-bubble ol { padding-left: 20px; margin-bottom: 8px; }
+                .msg-bubble h1, .msg-bubble h2, .msg-bubble h3 { color: #00d4ff; margin-bottom: 6px; }
+                .msg-bubble strong { color: #fff; }
+                .msg-bubble a { color: #00d4ff; }
+                .msg-bubble blockquote { border-left: 3px solid #00d4ff44; padding-left: 10px; color: #888; margin: 8px 0; }
+                .msg-bubble table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+                .msg-bubble th, .msg-bubble td { border: 1px solid #3a3a5e; padding: 6px 10px; font-size: 13px; }
+                .msg-bubble th { background: #0f0f1a; color: #00d4ff; }
+                
                 .log-section { background: #1a1a2e; border: 1px solid #2a2a4e; border-radius: 8px; padding: 16px; margin-top: 20px; }
                 .log-header { display: flex; align-items: center; gap: 24px; margin-bottom: 12px; flex-wrap: wrap; }
                 .log-header span { font-size: 13px; color: #888; }
@@ -32,17 +71,19 @@
                 .slider:before { position: absolute; content: ""; height: 14px; width: 14px; left: 2px; bottom: 2px; background-color: white; transition: .3s; border-radius: 50%; }
                 input:checked + .slider { background-color: #00d4ff; }
                 input:checked + .slider:before { transform: translateX(18px); }
-                .hidden { display: none }
+                .hidden { display: none; }
                 .log-box { background: #0f0f1a; padding: 12px; border-radius: 6px; font-family: monospace; font-size: 12px; color: #fff; min-height: 100px; max-height: 200px; overflow-y: auto; border: 1px solid #2a2a4e; white-space: pre-wrap; }
+                
                 .files { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; margin-top: 12px; }
                 .file { background: #1a1a2e; padding: 10px 14px; border-radius: 6px; cursor: pointer; border: 1px solid #2a2a4e; transition: all 0.2s; font-size: 14px; }
                 .file:hover { border-color: #00d4ff; }
                 .file.dir { color: #00d4ff; }
                 #path { font-size: 14px; color: #888; margin: 12px 0; }
                 #editor { display: none; font-family: monospace; width: 100%; background: #1a1a2e; color: #fff; border: 1px solid #2a2a4e; border-radius: 8px; padding: 16px; margin-top: 12px; font-size: 13px; }
+                
                 .settings-section { background: #1a1a2e; border: 1px solid #2a2a4e; border-radius: 8px; padding: 20px; margin-bottom: 16px; }
                 .settings-section h3 { font-size: 14px; color: #00d4ff; margin-bottom: 12px; text-transform: uppercase; letter-spacing: 1px; }
-                .settings-section input[type="text"] { width: 100%; padding: 10px 14px; border-radius: 6px; border: 1px solid #2a2a4e; margin-bottom: 10px; font-size: 14px; outline: none; }
+                .settings-section input[type="text"] { width: 100%; padding: 10px 14px; border-radius: 6px; border: 1px solid #2a2a4e; margin-bottom: 10px; font-size: 14px; outline: none; background: #0f0f1a; color: #eee; }
                 .settings-section input:focus { border-color: #00d4ff; }
                 .perm-grid { display: flex; flex-wrap: wrap; gap: 8px; }
                 .perm-grid label { display: flex; align-items: center; gap: 6px; background: #0f0f1a; padding: 8px 12px; border-radius: 6px; font-size: 13px; cursor: pointer; border: 1px solid #2a2a4e; transition: all 0.2s; }
@@ -51,135 +92,163 @@
                 #save-btn { background: #2a2a4e; color: #fff; margin-top: 12px; }
                 #save-btn:hover { background: #3a3a5e; }
                 input[type="checkbox"] { accent-color: #00d4ff; width: 16px; height: 16px; }
+                
+                .context-info { font-size: 12px; color: #888; margin-bottom: 12px; }
         </style>
 </head>
 <body>
-        <div class="container">
-                <h1>EVA 🤖</h1>
-                <div class="tabs">
-                        <button class="tab active" data-tab="cmd">Command + AI</button>
-                        <button class="tab" data-tab="files">Files</button>
-                        <button class="tab" data-tab="settings">Settings</button>
-                </div>
-
-                <div id="cmd-tab">
-                        <div id="ai-messages"></div>
-                        <form id="cmd-form" style="margin-bottom: 20px;">
-                                <div class="cmd-row">
-                                        <input class="cmd" name="command" placeholder="Type command..." autofocus>
-                                        <button type="submit">Run</button>
-                                </div>
-                        </form>
-                        <div class="log-section">
-                                <div class="log-header">
-                                        <span>Logs</span>
-                                        <span>EVA</span>
-                                        <label class="switch">
-                                                <input type="checkbox" id="log-toggle">
-                                                <span class="slider"></span>
-                                        </label>
-                                        <span>AI Gateway</span>
-                                        <label class="switch">
-                                                <input type="checkbox" id="gwlog-toggle">
-                                                <span class="slider"></span>
-                                        </label>
-                                </div>
-                                <div id="logs" class="log-box" style="display:none"></div>
-                                <div id="gateway-logs" class="log-box" style="display:none"></div>
+        <!-- Menu Lateral -->
+        <div class="sidebar">
+                <h2>EVA 🤖</h2>
+                <button id="new-chat-btn">+ Nova Conversa</button>
+                <div class="conversations" id="conversations-list"></div>
+        </div>
+        
+        <!-- Conteúdo Principal -->
+        <div class="main">
+                <div class="container">
+                        <h1>EVA - AI Agent</h1>
+                        
+                        <div class="tabs">
+                                <button class="tab active" data-tab="cmd">Comando + AI</button>
+                                <button class="tab" data-tab="files">Arquivos</button>
+                                <button class="tab" data-tab="settings">Configurações</button>
                         </div>
-                </div>
-
-                <div id="files-tab" class="hidden">
-                        <button id="refresh-btn">Refresh</button>
-                        <div id="path">.</div>
-                        <div class="files" id="files"></div>
-                        <textarea id="editor" rows="20" placeholder="File content..."></textarea>
-                        <button id="save-btn" class="hidden">Save</button>
-                </div>
-
-                <div id="settings-tab" class="hidden">
-                        <div class="settings-section">
-                                <h3>Model</h3>
-                                <input class="cmd" id="settings-model" placeholder="e.g. opencode, gpt-4o, claude-3-5-sonnet-20241022">
-                        </div>
-                        <div class="settings-section">
-                                <h3>Gateway</h3>
-                                <input type="text" id="settings-gateway" placeholder="http://localhost:1313/v1/chat/completions">
-                        </div>
-                        <div class="settings-section">
-                                <h3>Firecrawl API Key</h3>
-                                <input type="text" id="settings-firecrawl" placeholder="fc-...">
-                        </div>
-                        <div class="settings-section">
-                                <h3>Permissions</h3>
-                                <div class="perm-grid">
-                                        <label><input type="checkbox" id="perm-internet"><span>Internet</span></label>
-                                        <label><input type="checkbox" id="perm-read"><span>Ler Arquivos</span></label>
-                                        <label><input type="checkbox" id="perm-write"><span>Escrever</span></label>
-                                        <label><input type="checkbox" id="perm-delete"><span>Apagar</span></label>
-                                        <label><input type="checkbox" id="perm-exec"><span>Executar Shell</span></label>
-                                        <label><input type="checkbox" id="perm-root"><span>Root</span></label>
-                                        <label><input type="checkbox" id="perm-verbose"><span>Verbose</span></label>
+                        
+                        <div id="cmd-tab">
+                                <div id="ai-messages"></div>
+                                <div class="context-info" id="context-info"></div>
+                                <form id="cmd-form" style="margin-bottom: 20px;">
+                                        <div class="cmd-row">
+                                                <input class="cmd" name="command" placeholder="Digite um comando..." autofocus>
+                                                <button type="submit">Executar</button>
+                                        </div>
+                                </form>
+                                <div class="log-section">
+                                        <div class="log-header">
+                                                <span>Logs</span>
+                                                <span>EVA</span>
+                                                <label class="switch">
+                                                        <input type="checkbox" id="log-toggle" checked>
+                                                        <span class="slider"></span>
+                                                </label>
+                                                <span>AI Gateway</span>
+                                                <label class="switch">
+                                                        <input type="checkbox" id="gwlog-toggle" checked>
+                                                        <span class="slider"></span>
+                                                </label>
+                                        </div>
+                                        <div id="logs" class="log-box" style="display:block"></div>
+                                        <div id="gateway-logs" class="log-box" style="display:block"></div>
                                 </div>
                         </div>
-                        <button id="save-settings-btn">Save Settings</button>
+                        
+                        <div id="files-tab" class="hidden">
+                                <button id="refresh-btn">Atualizar</button>
+                                <div id="path">.</div>
+                                <div class="files" id="files"></div>
+                                <textarea id="editor" rows="20" placeholder="Conteúdo do arquivo..."></textarea>
+                                <button id="save-btn" class="hidden">Salvar</button>
+                        </div>
+                        
+                        <div id="settings-tab" class="hidden">
+                                <div class="settings-section">
+                                        <h3>Modelo</h3>
+                                        <input class="cmd" id="settings-model" placeholder="ex: deepseek-v4-flash, minimax-m2.5-free">
+                                </div>
+                                <div class="settings-section">
+                                        <h3>Gateway</h3>
+                                        <input type="text" id="settings-gateway" placeholder="http://localhost:1313/v1/chat/completions">
+                                </div>
+                                <div class="settings-section">
+                                        <h3>Firecrawl API Key</h3>
+                                        <input type="text" id="settings-firecrawl" placeholder="fc-...">
+                                </div>
+                                <div class="settings-section">
+                                        <h3>Permissões</h3>
+                                        <div class="perm-grid">
+                                                <label><input type="checkbox" id="perm-internet"><span>Internet</span></label>
+                                                <label><input type="checkbox" id="perm-read"><span>Ler Arquivos</span></label>
+                                                <label><input type="checkbox" id="perm-write"><span>Escrever</span></label>
+                                                <label><input type="checkbox" id="perm-delete"><span>Apagar</span></label>
+                                                <label><input type="checkbox" id="perm-exec"><span>Executar Shell</span></label>
+                                                <label><input type="checkbox" id="perm-root"><span>Root</span></label>
+                                                <label><input type="checkbox" id="perm-verbose"><span>Verbose</span></label>
+                                        </div>
+                                </div>
+                                <button id="save-settings-btn">Salvar Configurações</button>
+                        </div>
                 </div>
         </div>
-
+        
         <script>
                 let currentPath = '.';
                 let currentFile = '';
                 let logSource = null;
                 let gwLogSource = null;
-
-                document.getElementById('log-toggle').addEventListener('change', e => {
-                        const logs = document.getElementById('logs');
-                        if (e.target.checked) {
-                                logs.style.display = 'block';
-                                startLogs();
-                        } else {
-                                logs.style.display = 'none';
-                                stopLogs();
-                        }
+                let currentSessionId = localStorage.getItem('eva_current_session') || '';
+                let conversations = [];
+                
+                // Carrega conversas do servidor
+                async function loadConversations() {
+                        try {
+                                const res = await fetch('/conversations');
+                                conversations = await res.json();
+                                const list = document.getElementById('conversations-list');
+                                list.innerHTML = '';
+                                conversations.forEach(c => {
+                                        const d = document.createElement('div');
+                                        d.className = 'conversation' + (c.id === currentSessionId ? ' active' : '');
+                                        d.innerHTML = '<div class="conv-time">' + c.time + '</div><div class="conv-title">' + (c.title || c.id.substring(0, 16) + '...') + '</div>';
+                                        d.onclick = () => loadConversation(c.id);
+                                        list.appendChild(d);
+                                });
+                        } catch(e) {}
+                }
+                
+                // Carrega uma conversa específica
+                async function loadConversation(id) {
+                        currentSessionId = id;
+                        localStorage.setItem('eva_current_session', id);
+                        try {
+                                const res = await fetch('/conversation?id=' + encodeURIComponent(id));
+                                const msgs = await res.json();
+                                const aiMsgs = document.getElementById('ai-messages');
+                                aiMsgs.innerHTML = '';
+                                msgs.forEach(m => {
+                                        if (m.role === 'user') {
+                                                const row = document.createElement('div');
+                                                row.className = 'msg-row user';
+                                                row.innerHTML = '<span class="msg-avatar">👤</span><div class="msg-bubble">' + escapeHtml(m.content || '') + '</div>';
+                                                aiMsgs.appendChild(row);
+                                        } else if (m.role === 'assistant' && m.content) {
+                                                const row = document.createElement('div');
+                                                row.className = 'msg-row assistant';
+                                                row.innerHTML = '<span class="msg-avatar">🤖</span><div class="msg-bubble">' + marked.parse(m.content || '') + '</div>';
+                                                aiMsgs.appendChild(row);
+                                        }
+                                });
+                                aiMsgs.scrollTop = aiMsgs.scrollHeight;
+                                updateContextInfo(msgs.length);
+                                loadConversations(); // Atualiza lista
+                        } catch(e) {}
+                }
+                
+                // Nova conversa
+                document.getElementById('new-chat-btn').addEventListener('click', () => {
+                        currentSessionId = '';
+                        localStorage.removeItem('eva_current_session');
+                        document.getElementById('ai-messages').innerHTML = '';
+                        updateContextInfo(0);
+                        loadConversations();
                 });
-
-                function startLogs() {
-                        if (logSource) return;
-                        logSource = new EventSource('/logs');
-                        logSource.onmessage = e => {
-                                document.getElementById('logs').textContent += e.data + '\n';
-                                document.getElementById('logs').scrollTop = document.getElementById('logs').scrollHeight;
-                        };
+                
+                // Atualiza info de contexto
+                function updateContextInfo(count) {
+                        document.getElementById('context-info').textContent = 'Mensagens no contexto: ' + count;
                 }
-
-                function stopLogs() {
-                        if (logSource) { logSource.close(); logSource = null; }
-                }
-
-                document.getElementById('gwlog-toggle').addEventListener('change', e => {
-                        const gwLogs = document.getElementById('gateway-logs');
-                        if (e.target.checked) {
-                                gwLogs.style.display = 'block';
-                                startGwLogs();
-                        } else {
-                                gwLogs.style.display = 'none';
-                                stopGwLogs();
-                        }
-                });
-
-                function startGwLogs() {
-                        if (gwLogSource) return;
-                        gwLogSource = new EventSource('/gwlogs');
-                        gwLogSource.onmessage = e => {
-                                document.getElementById('gateway-logs').textContent += e.data + '\n';
-                                document.getElementById('gateway-logs').scrollTop = document.getElementById('gateway-logs').scrollHeight;
-                        };
-                }
-
-                function stopGwLogs() {
-                        if (gwLogSource) { gwLogSource.close(); gwLogSource = null; }
-                }
-
+                
+                // Tabs
                 document.querySelectorAll('.tab').forEach(t => {
                         t.addEventListener('click', () => {
                                 document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
@@ -191,15 +260,80 @@
                                 if (tab === 'files') loadFiles(currentPath);
                         });
                 });
+                
+                // Logs
+                document.getElementById('log-toggle').addEventListener('change', e => {
+                        const logs = document.getElementById('logs');
+                        if (e.target.checked) { logs.style.display = 'block'; startLogs(); }
+                        else { logs.style.display = 'none'; stopLogs(); }
+                });
+                
+                function startLogs() {
+                        if (logSource) return;
+                        loadEvaLogs();
+                        logSource = setInterval(loadEvaLogs, 3000);
+                }
 
+                async function loadEvaLogs() {
+                        try {
+                                const res = await fetch('/logs');
+                                const data = await res.json();
+                                const box = document.getElementById('logs');
+                                box.textContent = (data.entries || []).join('\n');
+                                box.scrollTop = box.scrollHeight;
+                        } catch(e) {
+                                document.getElementById('logs').textContent = 'Erro ao buscar logs: ' + e.message;
+                        }
+                }
+                
+                function stopLogs() {
+                        if (logSource) { clearInterval(logSource); logSource = null; }
+                }
+                
+                document.getElementById('gwlog-toggle').addEventListener('change', e => {
+                        const gwLogs = document.getElementById('gateway-logs');
+                        if (e.target.checked) { gwLogs.style.display = 'block'; startGwLogs(); }
+                        else { gwLogs.style.display = 'none'; stopGwLogs(); }
+                });
+                
+                function startGwLogs() {
+                        if (gwLogSource) return;
+                        loadGwLogs();
+                        gwLogSource = setInterval(loadGwLogs, 3000);
+                }
+
+                async function loadGwLogs() {
+                        try {
+                                const res = await fetch('/gwlogs');
+                                const data = await res.json();
+                                const box = document.getElementById('gateway-logs');
+                                box.textContent = (data.logs || []).map(l => {
+                                        let line = `[${l.time}] ${l.method} ${l.path} ${l.status_code} ${l.duration_ms}ms`;
+                                        if (l.request_body) line += `\nREQ: ${l.request_body.slice(0,200)}`;
+                                        if (l.response_body) line += `\nRES: ${l.response_body.slice(0,300)}`;
+                                        return line;
+                                }).join('\n---\n');
+                                box.scrollTop = box.scrollHeight;
+                        } catch(e) {
+                                document.getElementById('gateway-logs').textContent = 'Erro ao buscar logs: ' + e.message;
+                        }
+                }
+
+                function stopGwLogs() {
+                        if (gwLogSource) { clearInterval(gwLogSource); gwLogSource = null; }
+                }
+                
+                // Comando
                 document.getElementById('cmd-form').addEventListener('submit', async e => {
                         e.preventDefault();
                         const btn = e.target.querySelector('button');
                         const input = e.target.querySelector('input[name="command"]').value;
                         btn.disabled = true;
-                        btn.textContent = 'Running...';
+                        btn.textContent = 'Executando...';
+                        
                         const formData = new FormData();
                         formData.append('command', input);
+                        if (currentSessionId) formData.append('session_id', currentSessionId);
                         ['model','gateway','firecrawl'].forEach(k => {
                                 const v = localStorage.getItem('eva_'+k);
                                 if (v) formData.append(k, v);
@@ -207,20 +341,36 @@
                         ['internet','read','write','delete','exec','root','verbose'].forEach(k => {
                                 formData.append('perm_'+k, localStorage.getItem('eva_perm_'+k) || 'false');
                         });
+                        
                         try {
                                 const res = await fetch('/', { method: 'POST', body: formData });
                                 const data = await res.json();
+                                currentSessionId = data.session_id || currentSessionId;
+                                localStorage.setItem('eva_current_session', currentSessionId);
+                                
                                 const aiMsgs = document.getElementById('ai-messages');
-                                aiMsgs.innerHTML += '<div class="ai-user">User: ' + input + '</div>';
-                                aiMsgs.innerHTML += '<div class="ai-assistant">' + data.output.replace(/\x1b\[[0-9;]*m/g, '') + '</div>';
+                                const userRow = document.createElement('div');
+                                userRow.className = 'msg-row user';
+                                userRow.innerHTML = '<span class="msg-avatar">👤</span><div class="msg-bubble">' + escapeHtml(input) + '</div>';
+                                aiMsgs.appendChild(userRow);
+
+                                const clean = data.output.replace(/\x1b\[[0-9;]*m/g, '');
+                                const botRow = document.createElement('div');
+                                botRow.className = 'msg-row assistant';
+                                botRow.innerHTML = '<span class="msg-avatar">🤖</span><div class="msg-bubble">' + marked.parse(clean) + '</div>';
+                                aiMsgs.appendChild(botRow);
                                 aiMsgs.scrollTop = aiMsgs.scrollHeight;
                                 e.target.querySelector('input').value = '';
+                                
+                                updateContextInfo(aiMsgs.children.length / 2);
+                                loadConversations();
                         } finally {
                                 btn.disabled = false;
-                                btn.textContent = 'Run';
+                                btn.textContent = 'Executar';
                         }
                 });
-
+                
+                // Arquivos
                 async function loadFiles(path) {
                         currentPath = path;
                         const res = await fetch('/files/?path=' + encodeURIComponent(path));
@@ -238,7 +388,7 @@
                         document.getElementById('editor').style.display = 'none';
                         document.getElementById('save-btn').classList.add('hidden');
                 }
-
+                
                 async function openFile(name) {
                         currentFile = name;
                         const res = await fetch('/files/?path=' + encodeURIComponent(name));
@@ -246,13 +396,15 @@
                         document.getElementById('editor').style.display = 'block';
                         document.getElementById('save-btn').classList.remove('hidden');
                 }
-
+                
                 document.getElementById('save-btn').addEventListener('click', async () => {
                         await fetch('/files/', { method: 'POST', body: 'path=' + currentFile + '&content=' + encodeURIComponent(document.getElementById('editor').value) });
-                        alert('Saved!');
+                        alert('Salvo!');
                 });
+                
                 document.getElementById('refresh-btn').addEventListener('click', () => loadFiles(currentPath));
-
+                
+                // Configurações
                 async function loadServerConfig() {
                         try {
                                 const res = await fetch('/config');
@@ -272,8 +424,7 @@
                                 });
                         } catch(e) {}
                 }
-                loadServerConfig();
-
+                
                 ['model','gateway','firecrawl'].forEach(k => {
                         const v = localStorage.getItem('eva_'+k);
                         if (v) document.getElementById('settings-'+k).value = v;
@@ -281,7 +432,7 @@
                 ['internet','read','write','delete','exec','root','verbose'].forEach(k => {
                         if (localStorage.getItem('eva_perm_'+k) === 'true') document.getElementById('perm-'+k).checked = true;
                 });
-
+                
                 document.getElementById('save-settings-btn').addEventListener('click', () => {
                         const formData = new FormData();
                         ['model','gateway','firecrawl'].forEach(k => {
@@ -295,8 +446,18 @@
                                 formData.append('perm_'+k, v);
                         });
                         fetch('/config/save', { method: 'POST', body: formData });
-                        alert('Settings saved!');
+                        alert('Configurações salvas!');
                 });
+                
+                // Inicialização
+                function escapeHtml(s) {
+                        return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+                }
+                loadServerConfig();
+                loadConversations();
+                if (currentSessionId) loadConversation(currentSessionId);
+                startLogs();
+                startGwLogs();
         </script>
 </body>
 </html>

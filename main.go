@@ -6,16 +6,23 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/eva/agent/internal/agent"
 )
+
+var sessions = make(map[string]*agent.Agent)
+var sessionMutex sync.Mutex
 
 type Config struct {
 	Execute     string
@@ -33,6 +40,7 @@ type Config struct {
 	Help        bool
 	PermInternet bool
 	Verbose     bool
+	PermExec    bool
 }
 
 func parseArgs(args []string) (Config, error) {
@@ -56,7 +64,7 @@ func parseArgs(args []string) (Config, error) {
 	fs.BoolVar(&cfg.Web, "web", false, "Web UI mode")
 	fs.StringVar(&cfg.Port, "port", "11313", "Web UI port")
 	fs.BoolVar(&cfg.Lan, "lan", false, "Serve on all interfaces")
-fs.BoolVar(&cfg.Install, "install", false, "Install as systemd service")
+	fs.BoolVar(&cfg.Install, "install", false, "Install as systemd service")
 	fs.BoolVar(&cfg.Session, "session", false, "Enable session file")
 	fs.BoolVar(&cfg.Yes, "y", false, "Skip confirmation prompt")
 	fs.BoolVar(&cfg.PermInternet, "internet", true, "Allow internet access (web search)")
@@ -94,8 +102,7 @@ func Run(args []string) error {
 	}
 
 	if cfg.Execute == "" && cfg.ExecuteFile == "" && !cfg.Interactive && !cfg.Terminal && !cfg.Web && !cfg.Install {
-		printHelp()
-		return nil
+		return runWeb(cfg.Port, cfg.Lan)
 	}
 
 	if cfg.Web {
@@ -106,11 +113,43 @@ func Run(args []string) error {
 		return installService(cfg.Port)
 	}
 
+	// Carrega config local
+	home, _ := os.UserHomeDir()
+	cfgPath := filepath.Join(home, ".eva", "config.json")
+	localCfg := map[string]bool{}
+	if data, err := os.ReadFile(cfgPath); err == nil {
+		var tmp map[string]any
+		if json.Unmarshal(data, &tmp) == nil {
+			if v, ok := tmp["perm_internet"].(bool); ok {
+				cfg.PermInternet = v
+			}
+			if v, ok := tmp["perm_read"].(bool); ok {
+				localCfg["perm_read"] = v
+			}
+			if v, ok := tmp["perm_write"].(bool); ok {
+				localCfg["perm_write"] = v
+			}
+			if v, ok := tmp["perm_delete"].(bool); ok {
+				localCfg["perm_delete"] = v
+			}
+			if v, ok := tmp["perm_exec"].(bool); ok {
+				cfg.PermExec = v
+			}
+			if v, ok := tmp["perm_root"].(bool); ok {
+				localCfg["perm_root"] = v
+			}
+			if v, ok := tmp["verbose"].(bool); ok {
+				cfg.Verbose = v
+			}
+		}
+	}
+
 	ag := agent.New(agent.Config{
 		Model:   cfg.Model,
 		Session: cfg.Session,
 		Yes:     cfg.Yes,
 		PermInternet: cfg.PermInternet,
+		PermExec:    cfg.PermExec,
 		Verbose:     cfg.Verbose,
 		FirecrawlKey: os.Getenv("FIRECRAWL_API_KEY"),
 	})
@@ -134,11 +173,51 @@ func Run(args []string) error {
 	return ag.Execute(task, false)
 }
 
+func killExistingEvaOnPort(port string) {
+	conn, err := net.DialTimeout("tcp", "localhost:"+port, 2*time.Second)
+	if err != nil {
+		return // porta livre
+	}
+	conn.Close()
+
+	cmd := exec.Command("sh", "-c", fmt.Sprintf("lsof -ti tcp:%s -sTCP:LISTEN", port))
+	out, err := cmd.Output()
+	if err != nil || len(out) == 0 {
+		return
+	}
+	pid := strings.TrimSpace(string(out))
+	if pid == "" {
+		return
+	}
+
+	cmd = exec.Command("ps", "-p", pid, "-o", "comm=")
+	out, err = cmd.Output()
+	if err != nil {
+		return
+	}
+	comm := strings.TrimSpace(string(out))
+	if strings.Contains(strings.ToLower(comm), "eva") {
+		fmt.Printf("Matando eva anterior (PID %s) na porta %s...\n", pid, port)
+		exec.Command("kill", "-9", pid).Run()
+		time.Sleep(1 * time.Second)
+	}
+}
+
 func runWeb(port string, lan bool) error {
+	killExistingEvaOnPort(port)
+
+	// Redireciona logs para arquivo
+	logFile, err := os.OpenFile("/tmp/eva.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err == nil {
+		log.SetOutput(logFile)
+	}
+
 	exe, _ := os.Executable()
 	webDir := filepath.Dir(exe) + "/web"
+
 	http.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir(webDir+"/static"))))
 
+	// Config endpoints
 	http.HandleFunc("/config", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		home, _ := os.UserHomeDir()
@@ -174,6 +253,87 @@ func runWeb(port string, lan bool) error {
 		}
 	})
 
+	// Conversations endpoints
+	http.HandleFunc("/conversations", func(w http.ResponseWriter, r *http.Request) {
+		home, _ := os.UserHomeDir()
+		dir := filepath.Join(home, ".eva", "conversations")
+		os.MkdirAll(dir, 0755)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			json.NewEncoder(w).Encode([]map[string]any{})
+			return
+		}
+		var convs []map[string]any
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+				id := strings.TrimSuffix(e.Name(), ".json")
+				info, _ := e.Info()
+				title := id[:min(16, len(id))] + "..."
+				// Extract first user message as title
+				if data, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil {
+					var msgs []map[string]any
+					if json.Unmarshal(data, &msgs) == nil {
+						for _, m := range msgs {
+							if m["role"] == "user" {
+								if c, ok := m["content"].(string); ok && c != "" {
+									if len(c) > 50 {
+										title = c[:50] + "..."
+									} else {
+										title = c
+									}
+									break
+								}
+							}
+						}
+					}
+				}
+				convs = append(convs, map[string]any{
+					"id":    id,
+					"time":  info.ModTime().Format("02/01 15:04"),
+					"title": title,
+				})
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(convs)
+	})
+
+	http.HandleFunc("/conversation", func(w http.ResponseWriter, r *http.Request) {
+		id := r.URL.Query().Get("id")
+		if id == "" {
+			http.Error(w, "missing id", 400)
+			return
+		}
+		home, _ := os.UserHomeDir()
+		path := filepath.Join(home, ".eva", "conversations", id+".json")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			http.Error(w, "not found", 404)
+			return
+		}
+		var msgs []agent.Message
+		json.Unmarshal(data, &msgs)
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(msgs)
+	})
+
+	http.HandleFunc("/conversation/save", func(w http.ResponseWriter, r *http.Request) {
+		id := r.URL.Query().Get("id")
+		if id == "" {
+			http.Error(w, "missing id", 400)
+			return
+		}
+		var msgs []agent.Message
+		json.NewDecoder(r.Body).Decode(&msgs)
+		home, _ := os.UserHomeDir()
+		dir := filepath.Join(home, ".eva", "conversations")
+		os.MkdirAll(dir, 0755)
+		data, _ := json.Marshal(msgs)
+		os.WriteFile(filepath.Join(dir, id+".json"), data, 0644)
+		w.Write([]byte(`{"ok":true}`))
+	})
+
+	// Main handler
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" {
 			http.ServeFile(w, r, webDir+"/index.html")
@@ -191,6 +351,11 @@ func runWeb(port string, lan bool) error {
 			permExec := r.FormValue("perm_exec") == "true"
 			permRoot := r.FormValue("perm_root") == "true"
 			verbose := r.FormValue("verbose") == "true"
+			sessionID := r.FormValue("session_id")
+			if sessionID == "" {
+				sessionID = fmt.Sprintf("%d", time.Now().UnixNano())
+			}
+
 			cfg := agent.Config{Yes: true, PermInternet: true, Verbose: verbose}
 			if model != "" {
 				cfg.Model = model
@@ -207,9 +372,19 @@ func runWeb(port string, lan bool) error {
 			cfg.PermDelete = permDelete
 			cfg.PermExec = permExec
 			cfg.PermRoot = permRoot
-			ag := agent.New(cfg)
-			err := ag.Execute(cmd, false)
 
+			sessionMutex.Lock()
+			ag, exists := sessions[sessionID]
+			if !exists {
+				ag = agent.New(cfg)
+				sessions[sessionID] = ag
+			} else {
+				ag = agent.New(cfg)
+				sessions[sessionID] = ag
+			}
+			sessionMutex.Unlock()
+
+			err := ag.Execute(cmd, false)
 			var out string
 			if err != nil {
 				out = err.Error()
@@ -217,46 +392,54 @@ func runWeb(port string, lan bool) error {
 				out = ag.GetOutput()
 			}
 
+			// Salva conversa após execução
+			saveConversation(sessionID, ag)
+
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]string{"output": out})
+			json.NewEncoder(w).Encode(map[string]string{
+				"output": out,
+				"session_id": sessionID,
+			})
 			return
 		}
 	})
 
+	// Logs endpoints
 	http.HandleFunc("/logs", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
 
-		cmd := exec.Command("journalctl", "-u", "eva", "-f", "-n", "50")
-		stdout, _ := cmd.StdoutPipe()
-		cmd.Start()
-		defer cmd.Process.Kill()
-
-		scanner := bufio.NewScanner(stdout)
-		for scanner.Scan() {
-			fmt.Fprintf(w, "data: %s\n\n", scanner.Text())
-			w.(http.Flusher).Flush()
+		data, err := os.ReadFile("/tmp/eva.log")
+		if err != nil {
+			json.NewEncoder(w).Encode(map[string]any{"entries": []any{}})
+			return
 		}
+		lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+		var entries []string
+		for _, l := range lines {
+			if strings.TrimSpace(l) != "" {
+				entries = append(entries, l)
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"entries": entries})
 	})
 
 	http.HandleFunc("/gwlogs", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
 
-		cmd := exec.Command("journalctl", "-u", "aigatiator", "-f", "-n", "50")
-		stdout, _ := cmd.StdoutPipe()
-		cmd.Start()
-		defer cmd.Process.Kill()
-
-		scanner := bufio.NewScanner(stdout)
-		for scanner.Scan() {
-			fmt.Fprintf(w, "data: %s\n\n", scanner.Text())
-			w.(http.Flusher).Flush()
+		gwURL := "http://localhost:1313/logs"
+		resp, err := http.Get(gwURL)
+		if err != nil {
+			json.NewEncoder(w).Encode(map[string]any{"logs": []any{}, "error": err.Error()})
+			return
 		}
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(resp.Body)
+		w.Write(data)
 	})
 
+	// Files endpoints
 	http.HandleFunc("/files/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" {
 			path := r.URL.Query().Get("path")
@@ -307,6 +490,16 @@ func runWeb(port string, lan bool) error {
 	}
 	log.Printf("EVA Web http://localhost:%s", port)
 	return http.ListenAndServe(host+":"+port, nil)
+}
+
+// Salva conversa em arquivo
+func saveConversation(sessionID string, ag *agent.Agent) {
+	home, _ := os.UserHomeDir()
+	dir := filepath.Join(home, ".eva", "conversations")
+	os.MkdirAll(dir, 0755)
+	path := filepath.Join(dir, sessionID+".json")
+	data, _ := json.Marshal(ag.GetMessages())
+	os.WriteFile(path, data, 0644)
 }
 
 func installService(port string) error {

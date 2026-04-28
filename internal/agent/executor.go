@@ -24,6 +24,19 @@ var stdinReader *bufio.Reader
 
 var globalReader *bufio.Reader
 
+const evaLogFile = "/tmp/eva.log"
+
+func logEva(level, format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	line := fmt.Sprintf("%s [%s] %s\n", time.Now().Format("2006/01/02 15:04:05"), level, msg)
+	f, err := os.OpenFile(evaLogFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	f.WriteString(line)
+}
+
 func init() {
 	globalReader = bufio.NewReader(os.Stdin)
 	loadEnv()
@@ -122,6 +135,10 @@ func (a *Agent) GetOutput() string {
 	return a.output.String()
 }
 
+func (a *Agent) GetMessages() []Message {
+	return a.messages
+}
+
 func (a *Agent) writeOutput(format string, args ...any) {
 	s := fmt.Sprintf(format, args...)
 	a.output.WriteString(s)
@@ -146,6 +163,15 @@ func (a *Agent) loadSession() {
 		return
 	}
 	json.Unmarshal(data, &a.messages)
+	// Sanitize: drop incomplete tool-call messages from older sessions
+	var cleaned []Message
+	for _, m := range a.messages {
+		if len(m.ToolCalls) > 0 && m.ToolCallID == "" {
+			continue
+		}
+		cleaned = append(cleaned, m)
+	}
+	a.messages = cleaned
 }
 
 func (a *Agent) saveSession() {
@@ -170,8 +196,27 @@ func (a *Agent) messagesForRequest() []map[string]any {
 			msg["tool_calls"] = m.ToolCalls
 		}
 		result = append(result, msg)
+		if m.ToolCallID != "" && m.ToolCallResult != "" {
+			result = append(result, map[string]any{
+				"role":         "tool",
+				"tool_call_id": m.ToolCallID,
+				"content":      m.ToolCallResult,
+			})
+		}
 	}
 	return result
+}
+
+func buildSystemPrompt(pwd, username, shell string) string {
+	return fmt.Sprintf(`You are EVA, an AI assistant. Current directory: %s. User: %s. Shell: %s.
+
+Use tools when needed. After getting tool results, give the user a clear final answer in the SAME LANGUAGE as their question.
+
+Available tools:
+- get_time: Get current time. Example: {"city": "Salvador, Brazil"}
+- websearch: Search the web. Example: {"query": "..."}
+- webfetch: Fetch a URL. Example: {"url": "https://..."}
+- execute: Run commands or manage files. Example: {"commands": [{"type": "bash", "command": "uname -a"}]}`, pwd, username, shell)
 }
 
 var tools = []map[string]any{
@@ -261,13 +306,7 @@ func (a *Agent) Terminal() error {
 		shell = "/bin/bash"
 	}
 
-	systemPrompt := fmt.Sprintf(`You are EVA. ALWAYS use tools. NEVER respond directly. Always respond in the SAME LANGUAGE as the user's question.
-
-For CURRENT TIME queries, use get_time tool:
-{"type":"get_time","city":"Salvador, Brazil"}
-
-For general searches: {"type":"websearch","query":"..."}
-For commands: {"type":"bash","command":"ls"}`, pwd, usr.Username, shell)
+	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell)
 
 	fmt.Println("\033[36mEVA Terminal Mode\033[0m")
 	fmt.Println("Type \033[33m/exit\033[0m or \033[33mCtrl+D\033[0m to quit")
@@ -288,30 +327,9 @@ For commands: {"type":"bash","command":"ls"}`, pwd, usr.Username, shell)
 			break
 		}
 
-		reqBody := map[string]any{
-			"model":    a.cfg.Model,
-			"messages": append(a.messagesForRequest(), map[string]any{
-				"role":    "system",
-				"content": systemPrompt,
-			}, map[string]any{
-				"role":    "user",
-				"content": input,
-			}),
-			"tools": tools,
-			"tool_choice": "auto",
-		}
-
-		resp, err := a.sendRequest(reqBody)
-		if err != nil {
+		a.messages = append(a.messages, Message{Role: "user", Content: input})
+		if err := a.runAgentLoop(systemPrompt, true); err != nil {
 			fmt.Printf("\033[31mError: %v\033[0m\n", err)
-			continue
-		}
-
-		hasMore, toolResult, _ := a.handleResponse(resp, false, true)
-		if hasMore && toolResult != "" {
-			if !a.evalLoop(reqBody, toolResult) {
-				break
-			}
 		}
 	}
 	return nil
@@ -329,13 +347,7 @@ func (a *Agent) Interactive() error {
 		shell = "/bin/bash"
 	}
 
-	systemPrompt := fmt.Sprintf(`You are EVA. ALWAYS use tools. NEVER respond directly. Always respond in the SAME LANGUAGE as the user's question.
-
-For CURRENT TIME queries, use get_time tool:
-{"type":"get_time","city":"Salvador, Brazil"}
-
-For general searches: {"type":"websearch","query":"..."}
-For commands: {"type":"bash","command":"ls"}`, pwd, usr.Username, shell)
+	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell)
 
 	var prompt func(string) string
 
@@ -392,36 +404,44 @@ For commands: {"type":"bash","command":"ls"}`, pwd, usr.Username, shell)
 			break
 		}
 
-		reqBody := map[string]any{
-			"model":   a.cfg.Model,
-			"messages": append(a.messagesForRequest(), map[string]any{
-				"role":    "system",
-				"content": systemPrompt,
-			}, map[string]any{
-				"role":    "user",
-				"content": input,
-			}),
-			"tools":   tools,
-			"tool_choice": "auto",
-		}
-
-		resp, err := a.sendRequest(reqBody)
-		if err != nil {
-			fmt.Printf("\033[31mError: %v\033[0m\n", err)
-			continue
-		}
-
 		a.messages = append(a.messages, Message{Role: "user", Content: input})
-
-		if hasMore, toolResult, err := a.handleResponse(resp, true, a.cfg.Yes); err != nil {
+		if err := a.runAgentLoop(systemPrompt, a.cfg.Yes); err != nil {
 			fmt.Printf("\033[31mError: %v\033[0m\n", err)
-		} else if hasMore && toolResult != "" {
-			if !a.evalLoop(reqBody, toolResult) {
-				break
-			}
 		}
 	}
 
+	return nil
+}
+
+func (a *Agent) runAgentLoop(systemPrompt string, autoConfirm bool) error {
+	maxIterations := 10
+	for i := 0; i < maxIterations; i++ {
+		msgs := []map[string]any{{"role": "system", "content": systemPrompt}}
+		msgs = append(msgs, a.messagesForRequest()...)
+		reqBody := map[string]any{
+			"model":       a.cfg.Model,
+			"messages":    msgs,
+			"tools":       tools,
+			"tool_choice": "auto",
+		}
+		logEva("REQUEST", "iter=%d model=%s messages=%d", i+1, a.cfg.Model, len(msgs))
+		resp, err := a.sendRequest(reqBody)
+		if err != nil {
+			logEva("ERROR", "request failed: %v", err)
+			return fmt.Errorf("request failed: %w", err)
+		}
+		hasMore, toolResult, err := a.handleResponse(resp, true, autoConfirm)
+		if err != nil {
+			logEva("ERROR", "handleResponse: %v", err)
+			return err
+		}
+		if toolResult != "" {
+			logEva("TOOL_RESULT", "%.200s", toolResult)
+		}
+		if !hasMore {
+			break
+		}
+	}
 	return nil
 }
 
@@ -430,57 +450,13 @@ func (a *Agent) Execute(task string, interactive bool) error {
 	pwd, _ := os.Getwd()
 	usr, _ := user.Current()
 	shell := os.Getenv("SHELL")
-if shell == "" {
+	if shell == "" {
 		shell = "/bin/bash"
 	}
-
-	systemPrompt := fmt.Sprintf(`You are EVA. ALWAYS use tools. NEVER respond directly. Respond in PORTUGUESE when user asks in Portuguese.
-
-For CURRENT TIME queries, use get_time tool:
-{"type":"get_time","city":"Salvador, Brazil"}
-
-For general searches: {"type":"websearch","query":"..."}
-For commands: {"type":"bash","command":"ls"}`, pwd, usr.Username, shell)
-
-	reqBody := map[string]any{
-		"model": a.cfg.Model,
-		"messages": []map[string]any{
-			{"role": "system", "content": systemPrompt},
-			{"role": "user", "content": task},
-		},
-		"tools":      tools,
-		"tool_choice": "auto",
-	}
-
-	maxIterations := 5
-	for i := 0; i < maxIterations; i++ {
-		resp, err := a.sendRequest(reqBody)
-		if err != nil {
-			return fmt.Errorf("gateway request failed: %w", err)
-		}
-
-		hasMore, toolResult, err := a.handleResponse(resp, true, a.cfg.Yes)
-		if err != nil {
-			return err
-		}
-
-		if !hasMore || toolResult == "" {
-			break
-		}
-
-		if !a.evalLoop(reqBody, toolResult) {
-			break
-		}
-
-		if len(a.messages) == 0 {
-			break
-		}
-		lastMsg := a.messages[len(a.messages)-1]
-		if len(lastMsg.ToolCalls) == 0 {
-			break
-		}
-	}
-	return nil
+	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell)
+	logEva("USER", "%s", task)
+	a.messages = append(a.messages, Message{Role: "user", Content: task})
+	return a.runAgentLoop(systemPrompt, a.cfg.Yes)
 }
 
 func (a *Agent) sendRequest(reqBody map[string]any) ([]byte, error) {
@@ -550,6 +526,7 @@ func (a *Agent) handleResponse(data []byte, interactive, autoConfirm bool) (bool
 		tc0 := toolCalls[0].(map[string]any)
 		fn := tc0["function"].(map[string]any)
 		fnName := fn["name"].(string)
+		logEva("TOOL_CALL", "%s args=%.200s", fnName, fn["arguments"])
 
 		if fnName == "get_time" {
 			city := ""
@@ -753,12 +730,18 @@ func (a *Agent) handleResponse(data []byte, interactive, autoConfirm bool) (bool
 			if argsStr, ok := fn["arguments"].(string); ok {
 				toolCall.Function.Arguments = argsStr
 			}
-			a.messages = append(a.messages, Message{Role: "assistant", ToolCalls: []ToolCall{toolCall}})
+			a.messages = append(a.messages, Message{
+				Role:           "assistant",
+				ToolCalls:      []ToolCall{toolCall},
+				ToolCallID:     toolCall.ID,
+				ToolCallResult: toolResult,
+			})
 		}
 		return true, toolResult, nil
 	}
 
 	if content, ok := msg["content"].(string); ok && content != "" {
+		logEva("RESPONSE", "%.300s", content)
 		a.writeOutput("\033[36m%s\033[0m\n", content)
 		if interactive {
 			a.messages = append(a.messages, Message{Role: "assistant", Content: content})
@@ -782,7 +765,7 @@ type Command struct {
 
 func (a *Agent) executeCommand(cmd Command, autoConfirm bool) (string, error) {
 	switch cmd.Type {
-	case "bash":
+	case "bash", "command":
 		if !a.cfg.PermExec {
 			return "", fmt.Errorf("shell execution not allowed")
 		}
@@ -810,8 +793,8 @@ func (a *Agent) executeCommand(cmd Command, autoConfirm bool) (string, error) {
 				return "", nil
 			}
 		}
-		err := a.execBash(cmd.Command)
-		return "Command executed: " + cmd.Command, err
+		out, err := a.execBash(cmd.Command)
+		return out, err
 	case "read_file":
 		if !a.cfg.PermRead {
 			return "", fmt.Errorf("file read not allowed")
@@ -847,33 +830,14 @@ func (a *Agent) executeCommand(cmd Command, autoConfirm bool) (string, error) {
 	}
 }
 
-func (a *Agent) execBash(cmd string) error {
+func (a *Agent) execBash(cmd string) (string, error) {
 	a.writeOutput("\033[33m$ %s\033[0m\n", cmd)
 	execCmd := exec.Command("bash", "-c", cmd)
-	
-	// Create pipes to capture output and still show it
-	stdoutPipe, _ := execCmd.StdoutPipe()
-	stderrPipe, _ := execCmd.StderrPipe()
-	
-	if err := execCmd.Start(); err != nil {
-		return err
+	out, err := execCmd.CombinedOutput()
+	if len(out) > 0 {
+		a.writeOutput("%s\n", strings.TrimRight(string(out), "\n"))
 	}
-
-	go func() {
-		scanner := bufio.NewScanner(stdoutPipe)
-		for scanner.Scan() {
-			a.writeOutput("%s\n", scanner.Text())
-		}
-	}()
-
-	go func() {
-		scanner := bufio.NewScanner(stderrPipe)
-		for scanner.Scan() {
-			a.writeOutput("%s\n", scanner.Text())
-		}
-	}()
-
-	return execCmd.Wait()
+	return strings.TrimRight(string(out), "\n"), err
 }
 
 func (a *Agent) readFile(path string) error {
@@ -1183,191 +1147,5 @@ func (a *Agent) fetchWithBrowser(url string) string {
 }
 
 func (a *Agent) evalLoop(reqBody map[string]any, toolResult string) bool {
-	a.writeOutput("\033[33m→Evaluating result...\033[0m\n")
-
-	evalPrompt := fmt.Sprintf(`O usuário perguntou a hora. Com base no resultado abaixo, responda na MESMA LINGUA do usuário:
-
-%s
-
-Responda de forma clara e concisa. Se satisfeito, responda "TASK_COMPLETE".`, toolResult)
-
-	var messages []map[string]any
-	if msgs, ok := reqBody["messages"].([]map[string]any); ok {
-		messages = append(messages, msgs...)
-	}
-	messages = append(messages, map[string]any{
-		"role":    "tool",
-		"content": toolResult,
-	})
-	messages = append(messages, map[string]any{
-		"role":    "user",
-		"content": evalPrompt,
-	})
-
-	evalBody := map[string]any{
-		"model":    a.cfg.Model,
-		"messages": messages,
-		"tools":    tools,
-		"tool_choice": "auto",
-	}
-
-	resp, err := a.sendRequest(evalBody)
-	if err != nil {
-		a.writeOutput("\033[31mEval error: %v\033[0m\n", err)
-		return false
-	}
-
-	var evalResp map[string]any
-	if err := json.Unmarshal(resp, &evalResp); err != nil {
-		a.writeOutput("\033[31mParse eval error: %v\033[0m\n", err)
-		return false
-	}
-
-	choices := evalResp["choices"].([]any)
-	choice := choices[0].(map[string]any)
-	msg := choice["message"].(map[string]any)
-
-	if content, ok := msg["content"].(string); ok {
-		if strings.Contains(content, "TASK_COMPLETE") {
-			a.writeOutput("\033[32m✓ Task complete\033[0m\n")
-			return false
-		}
-		a.writeOutput("\033[36m%s\033[0m\n", content)
-		if !strings.Contains(content, "search") && !strings.Contains(content, "result") {
-			return false
-		}
-
-		tc, hasTC := msg["tool_calls"]
-		if hasTC {
-			toolCalls := tc.([]any)
-			if len(toolCalls) > 0 {
-				tc0 := toolCalls[0].(map[string]any)
-				fn := tc0["function"].(map[string]any)
-				fnName := fn["name"].(string)
-
-				if fnName == "get_time" {
-					city := ""
-					switch arg := fn["arguments"].(type) {
-					case string:
-						var args map[string]any
-						json.Unmarshal([]byte(arg), &args)
-						if c, ok := args["city"].(string); ok {
-							city = c
-						}
-					}
-					cityMap := map[string]string{
-						"salvador": "America/Bahia",
-						"salvador, brazil": "America/Bahia",
-						"salvador, brasil": "America/Bahia",
-						"sao paulo": "America/Sao_Paulo",
-						"sao paulo, brazil": "America/Sao_Paulo",
-						"rio de janeiro": "America/Rio_Branco",
-						"new york": "America/New_York",
-						"london": "Europe/London",
-						"tokyo": "Asia/Tokyo",
-					}
-					timezone := cityMap[strings.ToLower(city)]
-					if timezone == "" {
-						timezone = "America/Bahia"
-					}
-					content, err := a.doWebFetch("https://worldtimeapi.org/api/timezone/" + strings.ReplaceAll(timezone, " ", "_"))
-					var newResult string
-					if err != nil {
-						newResult = fmt.Sprintf("Error: %v", err)
-					} else {
-						newResult = content
-					}
-					return a.evalLoop(reqBody, newResult)
-				}
-
-				if fnName == "websearch" {
-					if !a.cfg.PermInternet {
-						toolResult := "Internet access not allowed"
-						a.writeOutput("\033[31m%s\033[0m\n", toolResult)
-						return true
-					}
-					query := ""
-					switch arg := fn["arguments"].(type) {
-					case string:
-						var args map[string]any
-						json.Unmarshal([]byte(arg), &args)
-						if q, ok := args["query"].(string); ok {
-							query = q
-						}
-					}
-					results, err := a.doWebSearch(query)
-					var newResult string
-					if err != nil {
-						newResult = fmt.Sprintf("Error: %v", err)
-					} else {
-						newResult = results
-					}
-					return a.evalLoop(reqBody, newResult)
-				}
-				if fnName == "webfetch" {
-					url := ""
-					switch arg := fn["arguments"].(type) {
-					case string:
-						var args map[string]any
-						json.Unmarshal([]byte(arg), &args)
-						if u, ok := args["url"].(string); ok {
-							url = u
-						}
-					}
-					content, err := a.doWebFetch(url)
-					var newResult string
-					if err != nil {
-						newResult = fmt.Sprintf("Error: %v", err)
-					} else {
-						newResult = content
-					}
-					return a.evalLoop(reqBody, newResult)
-				}
-
-				var commands []Command
-				switch arg := fn["arguments"].(type) {
-				case string:
-					var args map[string]any
-					json.Unmarshal([]byte(arg), &args)
-					if cmds, ok := args["commands"].([]any); ok {
-						for _, c := range cmds {
-							m, _ := c.(map[string]any)
-							cmd := Command{}
-							if v, ok := m["type"].(string); ok {
-								cmd.Type = v
-							}
-							if v, ok := m["command"].(string); ok {
-								cmd.Command = v
-							}
-							if v, ok := m["path"].(string); ok {
-								cmd.Path = v
-							}
-							if v, ok := m["content"].(string); ok {
-								cmd.Content = v
-							}
-							if v, ok := m["old"].(string); ok {
-								cmd.Old = v
-							}
-							if v, ok := m["new"].(string); ok {
-								cmd.New = v
-							}
-							commands = append(commands, cmd)
-						}
-					}
-				}
-
-				for _, cmd := range commands {
-					_, err := a.executeCommand(cmd, a.cfg.Yes)
-					if err != nil {
-						a.writeOutput("\033[31mError: %v\033[0m\n", err)
-					} else {
-						a.writeOutput("\033[32mDone: %s\033[0m\n", cmd.Type)
-					}
-				}
-				return a.evalLoop(reqBody, "Commands executed")
-			}
-		}
-	}
-
-	return true
+	return false
 }

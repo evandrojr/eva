@@ -3,15 +3,15 @@ testdata_dir = ""
 tmp_dir = "tmp"
 
 [build]
-  cmd = "go build -o eva . && sudo systemctl restart eva"
+  cmd = "go build -o eva ."
   delay = 1000
-  exclude_dir = ["vendor"]
+  exclude_dir = ["vendor", "tmp"]
   exclude_file = []
   exclude_regex = ["(_test\\.go|_mock\\.go)$"]
   exclude_unchanged = false
   follow_symlinks = false
-  full_bin = "./eva"
-  include_dir = ["web"]
+  full_bin = "./eva -web"
+  include_dir = []
   include_ext = ["go", "tpl", "tmpl", "html"]
   include_file = []
   kill_delay = "0s"
