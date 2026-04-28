@@ -221,15 +221,22 @@ WantedBy=multi-user.target
 		return fmt.Errorf("systemctl enable: %w", err)
 	}
 
+	// ── 6. Iniciar serviço agora ─────────────────────────────────────────────
+	fmt.Println("Iniciando serviço EVA...")
+	if err := run("systemctl", "start", "eva"); err != nil {
+		return fmt.Errorf("systemctl start: %w", err)
+	}
+
 	fmt.Println()
-	fmt.Println("✅ Serviço EVA instalado com sucesso!")
+	fmt.Println("✅ Serviço EVA instalado e iniciado com sucesso!")
 	fmt.Printf("   Usuário: %s (sem shell, sem login)\n", evaUser)
 	fmt.Printf("   Home:    %s\n", evaHome)
 	fmt.Printf("   Binário: %s\n", evaBin)
+	fmt.Println("   Reinício automático: habilitado (WantedBy=multi-user.target)")
 	fmt.Println()
-	fmt.Println("Para iniciar:  sudo systemctl start eva")
 	fmt.Println("Para status:   sudo systemctl status eva")
 	fmt.Println("Para logs:     sudo journalctl -u eva -f")
+	fmt.Println("Para parar:    sudo systemctl stop eva")
 	return nil
 }
 
