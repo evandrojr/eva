@@ -100,6 +100,10 @@
                 input[type="checkbox"] { accent-color: #00d4ff; width: 16px; height: 16px; }
                 
                 .context-info { font-size: 12px; color: #888; margin-bottom: 12px; }
+                #mic-btn { padding: 12px 16px; background: #2a2a4e; border: 1px solid #3a3a5e; font-size: 18px; transition: all 0.2s; }
+                #mic-btn:hover { border-color: #00d4ff; background: #2a2a4e; transform: none; }
+                #mic-btn.listening { background: #ff4444; border-color: #ff4444; animation: pulse 1s infinite; }
+                @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.6; } }
         </style>
 </head>
 <body>
@@ -126,8 +130,14 @@
                                 <div class="context-info" id="context-info"></div>
                                 <form id="cmd-form" style="margin-bottom: 20px;">
                                         <div class="cmd-row">
-                                                <input class="cmd" name="command" placeholder="Digite um comando..." autofocus>
+                                                <input class="cmd" name="command" placeholder="Digite ou fale..." autofocus>
+                                                <button type="button" id="mic-btn" title="Falar">🎙️</button>
                                                 <button type="submit">Executar</button>
+                                        </div>
+                                        <div style="display:flex;align-items:center;gap:8px;margin-top:8px;">
+                                                <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#888;cursor:pointer;">
+                                                        <input type="checkbox" id="tts-toggle" checked> 🔊 Eva fala as respostas
+                                                </label>
                                         </div>
                                 </form>
                                 <div class="log-section">
@@ -338,7 +348,7 @@
                 // Comando
                 document.getElementById('cmd-form').addEventListener('submit', async e => {
                         e.preventDefault();
-                        const btn = e.target.querySelector('button');
+                        const btn = e.target.querySelector('button[type="submit"]');
                         const input = e.target.querySelector('input[name="command"]').value;
                         btn.disabled = true;
                         btn.textContent = 'Executando...';
@@ -372,6 +382,7 @@
                                 botRow.innerHTML = '<span class="msg-avatar">👩‍🦰</span><div class="msg-bubble">' + marked.parse(clean) + '</div>';
                                 aiMsgs.appendChild(botRow);
                                 aiMsgs.scrollTop = aiMsgs.scrollHeight;
+                                speakText(clean);
                                 e.target.querySelector('input').value = '';
                                 
                                 updateContextInfo(data.messages || [{role:'user',content:input},{role:'assistant',content:data.output}]);
@@ -461,6 +472,63 @@
                         alert('Configurações salvas!');
                 });
                 
+                // Voz
+                const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+                const micBtn = document.getElementById('mic-btn');
+                let recognition = null;
+
+                if (SpeechRecognition) {
+                        recognition = new SpeechRecognition();
+                        recognition.lang = 'pt-BR';
+                        recognition.continuous = false;
+                        recognition.interimResults = false;
+
+                        recognition.onresult = e => {
+                                const text = e.results[0][0].transcript;
+                                document.querySelector('input[name="command"]').value = text;
+                                micBtn.classList.remove('listening');
+                                micBtn.textContent = '🎙️';
+                                document.getElementById('cmd-form').dispatchEvent(new Event('submit', {bubbles:true, cancelable:true}));
+                        };
+                        recognition.onerror = () => { micBtn.classList.remove('listening'); micBtn.textContent = '🎙️'; };
+                        recognition.onend = () => { micBtn.classList.remove('listening'); micBtn.textContent = '🎙️'; };
+
+                        micBtn.addEventListener('click', () => {
+                                if (micBtn.classList.contains('listening')) {
+                                        recognition.stop();
+                                } else {
+                                        micBtn.classList.add('listening');
+                                        micBtn.textContent = '🔴';
+                                        recognition.start();
+                                }
+                        });
+                } else {
+                        micBtn.title = 'Seu browser não suporta reconhecimento de voz';
+                        micBtn.style.opacity = '0.4';
+                }
+
+                function speakText(text) {
+                        if (!document.getElementById('tts-toggle').checked) return;
+                        if (!window.speechSynthesis) return;
+                        // Remove markdown symbols and code blocks for TTS
+                        const clean = text
+                                .replace(/```[\s\S]*?```/g, 'bloco de código')
+                                .replace(/`[^`]+`/g, '')
+                                .replace(/[#*_~>\[\]]/g, '')
+                                .replace(/\n+/g, ' ')
+                                .trim();
+                        if (!clean) return;
+                        const utt = new SpeechSynthesisUtterance(clean);
+                        utt.lang = 'pt-BR';
+                        utt.rate = 1.1;
+                        // Prefer a Portuguese voice if available
+                        const voices = window.speechSynthesis.getVoices();
+                        const ptVoice = voices.find(v => v.lang.startsWith('pt'));
+                        if (ptVoice) utt.voice = ptVoice;
+                        window.speechSynthesis.cancel();
+                        window.speechSynthesis.speak(utt);
+                }
+
                 // Inicialização
                 function escapeHtml(s) {
                         return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
