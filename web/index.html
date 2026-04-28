@@ -20,7 +20,7 @@
                 body { font-family: system-ui; background: #0f0f1a; color: #eee; min-height: 100vh; display: flex; }
 
                 /* ── Hamburger ────────────────────────────────────────────── */
-                .hamburger { display: none; position: fixed; top: 12px; left: 12px; z-index: 1100; background: #1a1a2e; border: 1px solid #2a2a4e; border-radius: 8px; padding: 8px 10px; cursor: pointer; font-size: 20px; line-height: 1; }
+                .hamburger { display: none; position: fixed; top: 12px; left: 12px; z-index: 1100; background: #00d4ff; border: none; border-radius: 8px; padding: 8px 12px; cursor: pointer; font-size: 20px; line-height: 1; color: #0f0f1a; box-shadow: 0 2px 8px rgba(0,212,255,0.4); }
                 .sidebar-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 1000; }
 
                 /* ── Menu Lateral ─────────────────────────────────────────── */
@@ -138,8 +138,8 @@
                         .main { padding: 12px; padding-top: 56px; }
                         h1 { font-size: 20px; margin-bottom: 14px; }
 
-                        .tabs { gap: 6px; margin-bottom: 14px; }
-                        .tab { padding: 8px 12px; font-size: 13px; }
+                        .tabs { flex-wrap: wrap; gap: 6px; margin-bottom: 14px; overflow-x: unset; }
+                        .tab { padding: 10px; font-size: 13px; flex: 1 1 calc(50% - 6px); text-align: center; }
 
                         #ai-messages {
                                 max-height: calc(100dvh - 280px);
@@ -175,7 +175,7 @@
 
         <!-- Menu Lateral -->
         <div class="sidebar">
-                <h2>EVA 👩‍🦰</h2>
+                <h2>EVA</h2>
                 <button id="new-chat-btn">+ Nova Conversa</button>
                 <div style="margin-top:8px;">
                         <select id="workspace-select" style="width:100%;padding:8px 10px;background:#2a2a4e;border:1px solid #3a3a5e;color:#eee;border-radius:8px;font-size:13px;cursor:pointer;">
@@ -188,7 +188,7 @@
         <!-- Conteúdo Principal -->
         <div class="main">
                 <div class="container">
-                        <h1>EVA - AI Agent</h1>
+                        <h1>EVA - Agente de IA 👩‍🦰</h1>
                         
                 <div class="tabs">
                         <button class="tab active" data-tab="cmd">Resenhar</button>
