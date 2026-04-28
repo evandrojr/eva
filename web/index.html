@@ -219,7 +219,7 @@
                                         if (m.role === 'user') {
                                                 const row = document.createElement('div');
                                                 row.className = 'msg-row user';
-                                                row.innerHTML = '<span class="msg-avatar">👤</span><div class="msg-bubble">' + escapeHtml(m.content || '') + '</div>';
+                                                row.innerHTML = '<span class="msg-avatar">🧑</span><div class="msg-bubble">' + escapeHtml(m.content || '') + '</div>';
                                                 aiMsgs.appendChild(row);
                                         } else if (m.role === 'assistant' && m.content) {
                                                 const row = document.createElement('div');
@@ -229,7 +229,7 @@
                                         }
                                 });
                                 aiMsgs.scrollTop = aiMsgs.scrollHeight;
-                                updateContextInfo(msgs.length);
+                                updateContextInfo(msgs);
                                 loadConversations(); // Atualiza lista
                         } catch(e) {}
                 }
@@ -239,13 +239,19 @@
                         currentSessionId = '';
                         localStorage.removeItem('eva_current_session');
                         document.getElementById('ai-messages').innerHTML = '';
-                        updateContextInfo(0);
+                        updateContextInfo([]);
                         loadConversations();
                 });
                 
                 // Atualiza info de contexto
-                function updateContextInfo(count) {
-                        document.getElementById('context-info').textContent = 'Mensagens no contexto: ' + count;
+                function formatBytes(n) {
+                        if (n < 1024) return n + ' B';
+                        if (n < 1024*1024) return (n/1024).toFixed(1) + ' KB';
+                        return (n/1024/1024).toFixed(2) + ' MB';
+                }
+                function updateContextInfo(msgs) {
+                        const bytes = new TextEncoder().encode(JSON.stringify(msgs)).length;
+                        document.getElementById('context-info').textContent = 'Contexto: ' + formatBytes(bytes) + ' (' + msgs.length + ' msgs)';
                 }
                 
                 // Tabs
@@ -351,7 +357,7 @@
                                 const aiMsgs = document.getElementById('ai-messages');
                                 const userRow = document.createElement('div');
                                 userRow.className = 'msg-row user';
-                                userRow.innerHTML = '<span class="msg-avatar">👤</span><div class="msg-bubble">' + escapeHtml(input) + '</div>';
+                                userRow.innerHTML = '<span class="msg-avatar">🧑</span><div class="msg-bubble">' + escapeHtml(input) + '</div>';
                                 aiMsgs.appendChild(userRow);
 
                                 const clean = data.output.replace(/\x1b\[[0-9;]*m/g, '');
@@ -362,7 +368,7 @@
                                 aiMsgs.scrollTop = aiMsgs.scrollHeight;
                                 e.target.querySelector('input').value = '';
                                 
-                                updateContextInfo(aiMsgs.children.length / 2);
+                                updateContextInfo(data.messages || [{role:'user',content:input},{role:'assistant',content:data.output}]);
                                 loadConversations();
                         } finally {
                                 btn.disabled = false;

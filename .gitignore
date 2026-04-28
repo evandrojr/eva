@@ -1,6 +1,6 @@
 # Binaries
-eva
-agent
+/eva
+/agent
 
 # Air build
 tmp/

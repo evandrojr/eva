@@ -374,14 +374,18 @@ func runWeb(port string, lan bool) error {
 			cfg.PermRoot = permRoot
 
 			sessionMutex.Lock()
-			ag, exists := sessions[sessionID]
-			if !exists {
-				ag = agent.New(cfg)
-				sessions[sessionID] = ag
-			} else {
-				ag = agent.New(cfg)
-				sessions[sessionID] = ag
+			var ag *agent.Agent
+			ag = agent.New(cfg)
+			// Load existing conversation history
+			home2, _ := os.UserHomeDir()
+			convPath := filepath.Join(home2, ".eva", "conversations", sessionID+".json")
+			if convData, err := os.ReadFile(convPath); err == nil {
+				var prevMsgs []agent.Message
+				if json.Unmarshal(convData, &prevMsgs) == nil {
+					ag.SetMessages(prevMsgs)
+				}
 			}
+			sessions[sessionID] = ag
 			sessionMutex.Unlock()
 
 			err := ag.Execute(cmd, false)
@@ -396,9 +400,10 @@ func runWeb(port string, lan bool) error {
 			saveConversation(sessionID, ag)
 
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]string{
-				"output": out,
+			json.NewEncoder(w).Encode(map[string]any{
+				"output":     out,
 				"session_id": sessionID,
+				"messages":   ag.GetMessages(),
 			})
 			return
 		}

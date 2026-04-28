@@ -135,6 +135,10 @@ func (a *Agent) GetOutput() string {
 	return a.output.String()
 }
 
+func (a *Agent) SetMessages(msgs []Message) {
+	a.messages = msgs
+}
+
 func (a *Agent) GetMessages() []Message {
 	return a.messages
 }
@@ -216,7 +220,12 @@ Available tools:
 - get_time: Get current time. Example: {"city": "Salvador, Brazil"}
 - websearch: Search the web. Example: {"query": "..."}
 - webfetch: Fetch a URL. Example: {"url": "https://..."}
-- execute: Run commands or manage files. Example: {"commands": [{"type": "bash", "command": "uname -a"}]}`, pwd, username, shell)
+- execute: Run commands or manage files. Example: {"commands": [{"type": "bash", "command": "uname -a"}]}
+
+File editing workflow: ALWAYS read_file first to get exact content, then use edit_file with the EXACT old string from the file. Never guess the content.
+- read_file: {"type":"read_file","path":"file.txt"}
+- edit_file: {"type":"edit_file","path":"file.txt","old":"exact old text","new":"new text"}
+- create_file: {"type":"create_file","path":"file.txt","content":"..."}`, pwd, username, shell)
 }
 
 var tools = []map[string]any{
@@ -799,8 +808,16 @@ func (a *Agent) executeCommand(cmd Command, autoConfirm bool) (string, error) {
 		if !a.cfg.PermRead {
 			return "", fmt.Errorf("file read not allowed")
 		}
-		err := a.readFile(cmd.Path)
-		return "File read: " + cmd.Path, err
+		absPath, err := filepath.Abs(cmd.Path)
+		if err != nil {
+			return "", err
+		}
+		data, err := os.ReadFile(absPath)
+		if err != nil {
+			return "", err
+		}
+		a.writeOutput("\033[36m```\n# %s\n%s\n```\033[0m\n", absPath, string(data))
+		return fmt.Sprintf("File: %s\n%s", absPath, string(data)), nil
 	case "create_file":
 		if !a.cfg.PermWrite {
 			return "", fmt.Errorf("file write not allowed")
@@ -831,13 +848,15 @@ func (a *Agent) executeCommand(cmd Command, autoConfirm bool) (string, error) {
 }
 
 func (a *Agent) execBash(cmd string) (string, error) {
-	a.writeOutput("\033[33m$ %s\033[0m\n", cmd)
+	a.writeOutput("\033[33m```bash\n$ %s\033[0m\n", cmd)
 	execCmd := exec.Command("bash", "-c", cmd)
 	out, err := execCmd.CombinedOutput()
-	if len(out) > 0 {
-		a.writeOutput("%s\n", strings.TrimRight(string(out), "\n"))
+	output := strings.TrimRight(string(out), "\n")
+	if output != "" {
+		a.writeOutput("%s\n", output)
 	}
-	return strings.TrimRight(string(out), "\n"), err
+	a.writeOutput("```\n")
+	return output, err
 }
 
 func (a *Agent) readFile(path string) error {
@@ -876,7 +895,11 @@ func (a *Agent) editFile(path, oldStr, newStr string) error {
 	if err != nil {
 		return err
 	}
-	content := strings.Replace(string(data), oldStr, newStr, 1)
+	original := string(data)
+	if !strings.Contains(original, oldStr) {
+		return fmt.Errorf("edit_file: oldStr not found in %s", absPath)
+	}
+	content := strings.Replace(original, oldStr, newStr, 1)
 	if err := os.WriteFile(absPath, []byte(content), 0644); err != nil {
 		return err
 	}
