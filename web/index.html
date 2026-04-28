@@ -486,7 +486,7 @@
                         recognition.onresult = e => {
                                 const text = e.results[0][0].transcript;
                                 const input = document.querySelector('input[name="command"]');
-                                input.value = text;
+                                input.value = (input.value ? input.value + ' ' : '') + text;
                                 input.focus();
                                 input.setSelectionRange(text.length, text.length);
                                 micBtn.classList.remove('listening');
