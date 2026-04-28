@@ -3,7 +3,13 @@
 <head>
         <meta charset="UTF-8">
         <title>EVA</title>
-        <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+        <script src="/marked.min.js"></script>
+        <script>
+                // Fallback se marked não carregar
+                if (typeof marked === 'undefined') {
+                        window.marked = { parse: s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>') };
+                }
+        </script>
         <style>
                 * { box-sizing: border-box; margin:0; padding:0; }
                 body { font-family: system-ui; background: #0f0f1a; color: #eee; min-height: 100vh; display: flex; }
@@ -99,7 +105,7 @@
 <body>
         <!-- Menu Lateral -->
         <div class="sidebar">
-                <h2>EVA 🤖</h2>
+                <h2>EVA 👩‍🦰</h2>
                 <button id="new-chat-btn">+ Nova Conversa</button>
                 <div class="conversations" id="conversations-list"></div>
         </div>
@@ -363,7 +369,7 @@
                                 const clean = data.output.replace(/\x1b\[[0-9;]*m/g, '');
                                 const botRow = document.createElement('div');
                                 botRow.className = 'msg-row assistant';
-                                botRow.innerHTML = '<span class="msg-avatar">🤖</span><div class="msg-bubble">' + marked.parse(clean) + '</div>';
+                                botRow.innerHTML = '<span class="msg-avatar">👩‍🦰</span><div class="msg-bubble">' + marked.parse(clean) + '</div>';
                                 aiMsgs.appendChild(botRow);
                                 aiMsgs.scrollTop = aiMsgs.scrollHeight;
                                 e.target.querySelector('input').value = '';

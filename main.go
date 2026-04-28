@@ -216,6 +216,10 @@ func runWeb(port string, lan bool) error {
 	webDir := filepath.Dir(exe) + "/web"
 
 	http.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir(webDir+"/static"))))
+	http.HandleFunc("/marked.min.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		http.ServeFile(w, r, webDir+"/marked.min.js")
+	})
 
 	// Config endpoints
 	http.HandleFunc("/config", func(w http.ResponseWriter, r *http.Request) {
