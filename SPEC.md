@@ -257,12 +257,19 @@ Each **workspace** is an isolated context that scopes Eva's working directory, m
 
 ### 8.2 Workspace Data Model
 
+Todos os arquivos de configuração e dados de Eva ficam em `~/.eva/`. O `path` do workspace é apenas o diretório de trabalho onde Eva executa comandos — os metadados ficam separados em `~/.eva/`.
+
 ```
-~/.eva/workspaces/<workspace-id>/
-├── config.json        # workspace metadata + settings
-├── memory.md          # persistent free-text memory for this workspace
-├── kanban.md          # kanban board scoped to this workspace
-└── requirements.md    # project requirements scoped to this workspace
+~/.eva/
+├── config.json                          # configuração global de Eva
+├── conversations/                       # histórico de conversas
+│   └── <session-id>.json
+└── workspaces/
+    └── <workspace-id>/
+        ├── config.json                  # nome, path de trabalho, timestamps
+        ├── memory.md                    # memória persistente do workspace
+        ├── kanban.md                    # kanban do workspace
+        └── requirements.md             # requisitos do workspace
 ```
 
 `config.json` schema:
@@ -275,6 +282,8 @@ Each **workspace** is an isolated context that scopes Eva's working directory, m
   "updated_at": "2026-04-28T00:00:00Z"
 }
 ```
+
+> **Regra:** Eva nunca cria arquivos de configuração fora de `~/.eva/`. O `path` do workspace é somente o diretório de execução de comandos bash/ferramentas.
 
 ### 8.3 Web UI — Workspace Tab
 
@@ -299,7 +308,7 @@ New tab **"Workspace"** added alongside existing tabs.
 - When a workspace is active, Eva's `pwd` in system prompt = workspace `path`
 - Memory content is prepended to system prompt as `## Workspace Memory\n<content>`
 - Conversations are tagged with `workspace_id`; sidebar can filter by workspace
-- Kanban and requirements files live inside the workspace directory
+- Kanban e requirements ficam em `~/.eva/workspaces/<id>/kanban.md` e `requirements.md`
 - Deleting a workspace prompts confirmation; removes `~/.eva/workspaces/<id>/` but NOT the working path files
 
 ### 8.4 Backend Endpoints
