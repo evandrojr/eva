@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 )
 
 const apiBase = "https://api.telegram.org/bot"
+
+var ansiRe = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
 
 // Bot manages the Telegram bot lifecycle.
 type Bot struct {
@@ -123,6 +126,11 @@ func (b *Bot) processMessage(msg *TGMessage) {
 	if reply == "" {
 		return
 	}
+	// Strip ANSI escape codes produced by the agent
+	reply = ansiRe.ReplaceAllString(reply, "")
+	reply = strings.TrimSpace(reply)
+	// Convert markdown to Telegram HTML
+	reply = FormatForTelegram(reply)
 	// Split at 4096 chars (Telegram limit)
 	for _, chunk := range splitMessage(reply, 4096) {
 		b.sendMessage(msg.Chat.ID, chunk)
@@ -138,13 +146,13 @@ func (b *Bot) sendMessage(chatID int64, text string) error {
 	return err
 }
 
-// SendFile sends a file to a chat.
+// SendMessage sends a text message to a chat (exported for external notifications).
+func (b *Bot) SendMessage(chatID int64, text string) error {
+	return b.sendMessage(chatID, text)
+}
+
+// SendFile sends a file notification to a chat (stub — sends filename as message).
 func (b *Bot) SendFile(chatID int64, filename string, data []byte) error {
-	url := apiBase + b.token + "/sendDocument"
-	body := &bytes.Buffer{}
-	// multipart not implemented here — use sendMessage with file path as fallback
-	_ = url
-	_ = body
 	b.sendMessage(chatID, fmt.Sprintf("📎 %s (%d bytes)", filename, len(data)))
 	return nil
 }

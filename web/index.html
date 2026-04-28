@@ -3,7 +3,11 @@
 <head>
         <meta charset="UTF-8">
         <title>EVA</title>
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+        <link rel="stylesheet" href="/xterm.css">
         <script src="/marked.min.js"></script>
+        <script src="/xterm.min.js"></script>
+        <script src="/xterm-addon-fit.min.js"></script>
         <script>
                 // Fallback se marked não carregar
                 if (typeof marked === 'undefined') {
@@ -103,6 +107,8 @@
                 input[type="checkbox"] { accent-color: #00d4ff; width: 16px; height: 16px; }
                 
                 .context-info { font-size: 12px; color: #888; margin-bottom: 12px; }
+                .ctx-meter { width: 100%; height: 6px; background: #2a2a4e; border-radius: 4px; overflow: hidden; margin-top: 4px; }
+                .ctx-bar { height: 100%; border-radius: 4px; transition: width 0.4s, background 0.4s; }
                 #mic-btn { padding: 12px 16px; background: #2a2a4e; border: 1px solid #3a3a5e; font-size: 18px; transition: all 0.2s; }
                 #mic-btn:hover { border-color: #00d4ff; background: #2a2a4e; transform: none; }
                 #mic-btn.listening { background: #ff4444; border-color: #ff4444; animation: pulse 1s infinite; }
@@ -116,7 +122,7 @@
                 <button id="new-chat-btn">+ Nova Conversa</button>
                 <div style="margin-top:8px;">
                         <select id="workspace-select" style="width:100%;padding:8px 10px;background:#2a2a4e;border:1px solid #3a3a5e;color:#eee;border-radius:8px;font-size:13px;cursor:pointer;">
-                                <option value="">— Sem workspace —</option>
+                                <option value="">— Sem área de trabalho —</option>
                         </select>
                 </div>
                 <div class="conversations" id="conversations-list"></div>
@@ -129,14 +135,16 @@
                         
                 <div class="tabs">
                         <button class="tab active" data-tab="cmd">Resenhar</button>
-                        <button class="tab" data-tab="workspace">Workspace</button>
+                        <button class="tab" data-tab="workspace">Área de trabalho</button>
                         <button class="tab" data-tab="files">Arquivos</button>
+                        <button class="tab" data-tab="terminal">Terminal</button>
                         <button class="tab" data-tab="settings">Configurações</button>
                 </div>
                         
                         <div id="cmd-tab">
                                 <div id="ai-messages"></div>
-                                <div class="context-info" id="context-info"></div>
+                        <div class="context-info" id="context-info"></div>
+                                <div class="ctx-meter"><div class="ctx-bar" id="ctx-bar"></div></div>
                                 <form id="cmd-form" style="margin-bottom: 20px;">
                                 <div class="cmd-row">
                                                 <input class="cmd" name="command" placeholder="Digite ou fale..." autofocus>
@@ -179,7 +187,7 @@
 
                         <div id="workspace-tab" class="hidden">
                                 <div class="settings-section">
-                                        <h3>Workspaces</h3>
+                                        <h3>Áreas de Trabalho</h3>
                                         <div style="display:flex;gap:8px;margin-bottom:12px;">
                                                 <input type="text" id="ws-name" placeholder="Nome do workspace" style="flex:1">
                                                 <input type="text" id="ws-path" placeholder="Caminho (ex: /home/eva/meu-projeto)" style="flex:2">
@@ -191,6 +199,10 @@
                                         <div class="settings-section">
                                                 <h3 id="ws-detail-name"></h3>
                                                 <p style="font-size:12px;color:#888;margin-bottom:8px;">Caminho: <span id="ws-detail-path"></span></p>
+                                                <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#ccc;margin-bottom:12px;cursor:pointer;">
+                                                        <input type="checkbox" id="ws-allow-outside" style="accent-color:#00d4ff;width:15px;height:15px;">
+                                                        <span>Permitir acesso a arquivos fora desta área de trabalho</span>
+                                                </label>
                                                 <div style="display:flex;gap:8px;margin-bottom:8px;">
                                                         <button class="ws-file-btn" data-file="memory.md" style="background:#2a2a4e;color:#eee;padding:8px 14px;font-size:13px;">📝 Memória</button>
                                                         <button class="ws-file-btn" data-file="kanban.md" style="background:#2a2a4e;color:#eee;padding:8px 14px;font-size:13px;">📋 Kanban</button>
@@ -205,6 +217,17 @@
                                 </div>
                         </div>
                         
+                        <div id="terminal-tab" class="hidden">
+                                <div id="terminal-disabled" style="text-align:center;padding:60px 20px;color:#888;">
+                                        <div style="font-size:48px;margin-bottom:16px;">🔒</div>
+                                        <h3 style="color:#666;margin-bottom:8px;">Terminal desabilitado</h3>
+                                        <p style="font-size:14px;">Inicie EVA com a flag <code style="background:#1a1a2e;padding:3px 8px;border-radius:4px;color:#00d4ff;">-terminal</code> para habilitar:</p>
+                                        <pre style="margin-top:12px;background:#1a1a2e;padding:12px;border-radius:8px;display:inline-block;color:#a8d4a8;">eva -terminal</pre>
+                                        <p style="font-size:12px;color:#555;margin-top:12px;">Não é possível habilitar via interface web por segurança.</p>
+                                </div>
+                                <div id="terminal-container" style="display:none;height:calc(100vh - 160px);background:#000;border-radius:8px;padding:4px;"></div>
+                        </div>
+
                         <div id="settings-tab" class="hidden">
                                 <div class="settings-section">
                                         <h3>Modelo</h3>
@@ -343,11 +366,25 @@
                         if (n < 1024*1024) return (n/1024).toFixed(1) + ' KB';
                         return (n/1024/1024).toFixed(2) + ' MB';
                 }
-                function updateContextInfo(msgs, spBytes) {
+                function formatTokens(n) {
+                        if (n >= 1000) return (n/1000).toFixed(0) + 'K';
+                        return n;
+                }
+                let currentMaxTokens = 64000;
+                function updateContextInfo(msgs, spBytes, maxTokens) {
                         const sp = (spBytes !== undefined ? spBytes : systemPromptBytes);
+                        if (maxTokens) currentMaxTokens = maxTokens;
                         const msgsBytes = new TextEncoder().encode(JSON.stringify(msgs)).length;
                         const total = sp + msgsBytes;
-                        document.getElementById('context-info').textContent = 'Contexto: ' + formatBytes(total) + ' (' + msgs.length + ' msgs + prompt)';
+                        const usedTokens = Math.round(total / 4);
+                        const maxTok = currentMaxTokens;
+                        const pct = Math.min(100, Math.round(usedTokens / maxTok * 100));
+                        const barColor = pct < 60 ? '#00d4ff' : pct < 80 ? '#ffaa00' : '#ff4444';
+                        document.getElementById('context-info').textContent =
+                                `Contexto: ~${formatTokens(usedTokens)} / ${formatTokens(maxTok)} tokens (${pct}%) — ${msgs.length} msgs  |  /compact para compactar`;
+                        const bar = document.getElementById('ctx-bar');
+                        bar.style.width = pct + '%';
+                        bar.style.background = barColor;
                 }
                 
                 // Tabs
@@ -359,10 +396,12 @@
                                 document.getElementById('cmd-tab').classList.toggle('hidden', tab !== 'cmd');
                                 document.getElementById('files-tab').classList.toggle('hidden', tab !== 'files');
                                 document.getElementById('workspace-tab').classList.toggle('hidden', tab !== 'workspace');
+                                document.getElementById('terminal-tab').classList.toggle('hidden', tab !== 'terminal');
                                 document.getElementById('settings-tab').classList.toggle('hidden', tab !== 'settings');
                                 if (tab === 'files') loadFiles(currentPath);
                                 if (tab === 'workspace') loadWorkspaces();
                                 if (tab === 'settings') loadTelegramStatus();
+                                if (tab === 'terminal') initTerminal();
                         });
                 });
                 
@@ -432,9 +471,39 @@
                 document.getElementById('cmd-form').addEventListener('submit', async e => {
                         e.preventDefault();
                         const btn = e.target.querySelector('button[type="submit"]');
-                        const input = e.target.querySelector('input[name="command"]').value;
-                        btn.disabled = true;
-                        btn.textContent = 'Executando...';
+                        const inputEl = e.target.querySelector('input[name="command"]');
+                        const input = inputEl.value.trim();
+
+                        // ── /compact command ──────────────────────────────────
+                        if (input === '/compact') {
+                                inputEl.value = '';
+                                if (!currentSessionId) { alert('Nenhuma conversa ativa.'); return; }
+                                btn.disabled = true; btn.textContent = 'Compactando...';
+                                try {
+                                        const model = localStorage.getItem('eva_model') || '';
+                                        const gateway = localStorage.getItem('eva_gateway') || '';
+                                        const params = new URLSearchParams({ session_id: currentSessionId, model, gateway });
+                                        const res = await fetch('/compact?' + params, { method: 'POST' });
+                                        if (!res.ok) { alert('Erro ao compactar: ' + await res.text()); return; }
+                                        const data = await res.json();
+                                        const aiMsgs = document.getElementById('ai-messages');
+                                        aiMsgs.innerHTML = '';
+                                        const note = document.createElement('div');
+                                        note.style.cssText = 'text-align:center;font-size:12px;color:#888;padding:8px;';
+                                        note.textContent = '✂️ Contexto compactado';
+                                        aiMsgs.appendChild(note);
+                                        const row = document.createElement('div');
+                                        row.className = 'msg-row assistant';
+                                        row.innerHTML = '<span class="msg-avatar">👩‍🦰</span><div class="msg-bubble">' + marked.parse(data.summary) + '</div>';
+                                        aiMsgs.appendChild(row);
+                                        aiMsgs.scrollTop = aiMsgs.scrollHeight;
+                                        updateContextInfo(data.messages || []);
+                                        loadConversations();
+                                } finally {
+                                        btn.disabled = false; btn.textContent = 'Executar';
+                                }
+                                return;
+                        }
                         
                         const formData = new FormData();
                         formData.append('command', input);
@@ -447,7 +516,9 @@
                         ['internet','read','write','delete','exec','root','verbose'].forEach(k => {
                                 formData.append('perm_'+k, localStorage.getItem('eva_perm_'+k) || 'false');
                         });
-                        
+
+                        btn.disabled = true;
+                        btn.textContent = 'Executando...';
                         try {
                                 const res = await fetch('/', { method: 'POST', body: formData });
                                 const data = await res.json();
@@ -467,9 +538,9 @@
                                 aiMsgs.appendChild(botRow);
                                 aiMsgs.scrollTop = aiMsgs.scrollHeight;
                                 speakText(clean);
-                                e.target.querySelector('input').value = '';
+                                inputEl.value = '';
                                 
-                                updateContextInfo(data.messages || [{role:'user',content:input},{role:'assistant',content:data.output}], data.system_prompt_bytes);
+                                updateContextInfo(data.messages || [{role:'user',content:input},{role:'assistant',content:data.output}], data.system_prompt_bytes, data.max_tokens);
                                 loadConversations();
                         } finally {
                                 btn.disabled = false;
@@ -481,15 +552,34 @@
                 async function loadFiles(path) {
                         currentPath = path;
                         const res = await fetch('/files/?path=' + encodeURIComponent(path));
-                        const files = await res.json();
+                        const data = await res.json();
                         document.getElementById('path').textContent = path;
                         const es = document.getElementById('files');
                         es.innerHTML = '';
-                        files.forEach(f => {
+
+                        // Parent directory link
+                        if (path !== '.' && path !== '' && path !== '/') {
+                                const up = document.createElement('div');
+                                up.className = 'file dir';
+                                up.textContent = '⬆ ..';
+                                up.title = 'Subir um nível';
+                                up.onclick = () => {
+                                        const parts = path.replace(/\/$/, '').split('/');
+                                        parts.pop();
+                                        loadFiles(parts.join('/') || '.');
+                                };
+                                es.appendChild(up);
+                        }
+
+                        (Array.isArray(data) ? data : []).forEach(f => {
+                                const fullPath = path.replace(/\/$/, '') + '/' + f.name;
                                 const d = document.createElement('div');
                                 d.className = 'file' + (f.isDir ? ' dir' : '');
-                                d.textContent = f.name;
-                                d.onclick = () => { if (f.isDir) loadFiles(f.name); else openFile(f.name); };
+                                d.textContent = (f.isDir ? '📁 ' : '📄 ') + f.name;
+                                if (!f.isDir && f.size !== undefined) {
+                                        d.title = formatBytes(f.size);
+                                }
+                                d.onclick = () => { if (f.isDir) loadFiles(fullPath); else openFile(fullPath); };
                                 es.appendChild(d);
                         });
                         document.getElementById('editor').style.display = 'none';
@@ -706,6 +796,7 @@
                         document.getElementById('ws-detail').classList.remove('hidden');
                         document.getElementById('ws-detail-name').textContent = data.workspace.name;
                         document.getElementById('ws-detail-path').textContent = data.workspace.path;
+                        document.getElementById('ws-allow-outside').checked = !!data.workspace.allow_outside_workspace;
                         openWsFile('memory.md');
                 }
 
@@ -721,9 +812,16 @@
 
                 document.getElementById('ws-file-save-btn').addEventListener('click', async () => {
                         const content = document.getElementById('ws-file-editor').value;
+                        const allowOutside = document.getElementById('ws-allow-outside').checked;
+                        // Save file
                         await fetch('/workspace/file?id=' + currentWsId + '&file=' + currentWsFile, {
                                 method: 'PUT', headers: {'Content-Type':'application/json'},
                                 body: JSON.stringify({ content })
+                        });
+                        // Save allow_outside_workspace setting
+                        await fetch('/workspace?id=' + currentWsId, {
+                                method: 'PUT', headers: {'Content-Type':'application/json'},
+                                body: JSON.stringify({ allow_outside_workspace: allowOutside })
                         });
                         alert('Salvo!');
                 });
@@ -799,6 +897,84 @@
                         await fetch('/telegram/stop', { method: 'POST' });
                         loadTelegramStatus();
                 });
+
+                // ── Terminal ─────────────────────────────────────────────────
+                let term = null;
+                let termWs = null;
+                let fitAddon = null;
+                let termInitialized = false;
+
+                async function initTerminal() {
+                        const res = await fetch('/terminal/enabled');
+                        const data = await res.json();
+                        if (!data.enabled) {
+                                document.getElementById('terminal-disabled').style.display = 'block';
+                                document.getElementById('terminal-container').style.display = 'none';
+                                return;
+                        }
+                        document.getElementById('terminal-disabled').style.display = 'none';
+                        document.getElementById('terminal-container').style.display = 'block';
+
+                        if (termInitialized) {
+                                if (termWs && termWs.readyState === WebSocket.OPEN) return;
+                                connectTerminalWs();
+                                return;
+                        }
+                        termInitialized = true;
+
+                        term = new Terminal({
+                                cursorBlink: true,
+                                fontSize: 14,
+                                fontFamily: 'Menlo, Monaco, "Courier New", monospace',
+                                theme: {
+                                        background: '#0f0f1a',
+                                        foreground: '#eee',
+                                        cursor: '#00d4ff',
+                                        selection: '#00d4ff44',
+                                },
+                                scrollback: 2000,
+                        });
+                        fitAddon = new FitAddon.FitAddon();
+                        term.loadAddon(fitAddon);
+                        term.open(document.getElementById('terminal-container'));
+                        fitAddon.fit();
+
+                        term.onData(data => {
+                                if (termWs && termWs.readyState === WebSocket.OPEN) {
+                                        termWs.send(JSON.stringify({ type: 'data', data }));
+                                }
+                        });
+
+                        window.addEventListener('resize', () => {
+                                if (fitAddon) fitAddon.fit();
+                                if (term && termWs && termWs.readyState === WebSocket.OPEN) {
+                                        termWs.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+                                }
+                        });
+
+                        connectTerminalWs();
+                }
+
+                function connectTerminalWs() {
+                        const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
+                        termWs = new WebSocket(`${wsProto}://${location.host}/terminal/ws`);
+                        termWs.onopen = () => {
+                                if (fitAddon) fitAddon.fit();
+                                if (term) termWs.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+                        };
+                        termWs.onmessage = e => {
+                                try {
+                                        const msg = JSON.parse(e.data);
+                                        if (msg.type === 'data' && term) term.write(msg.data);
+                                } catch { if (term) term.write(e.data); }
+                        };
+                        termWs.onclose = () => {
+                                if (term) term.write('\r\n\x1b[31m[conexão encerrada — recarregue a aba para reconectar]\x1b[0m\r\n');
+                        };
+                        termWs.onerror = () => {
+                                if (term) term.write('\r\n\x1b[31m[erro de conexão WebSocket]\x1b[0m\r\n');
+                        };
+                }
 
                 // Inicialização
                 function escapeHtml(s) {

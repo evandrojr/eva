@@ -97,6 +97,9 @@ type Config struct {
 	Verbose         bool
 	WorkspacePath   string // override pwd in system prompt
 	WorkspaceMemory string // prepended to system prompt
+	// OnBlockedCmd is called when the harness blocks a command.
+	// cmd = the blocked command, reason = human-readable reason.
+	OnBlockedCmd func(cmd, reason string)
 }
 
 type Message struct {
@@ -224,6 +227,8 @@ func (a *Agent) messagesForRequest() []map[string]any {
 }
 
 func buildSystemPrompt(pwd, username, shell, memory string) string {
+	home, _ := os.UserHomeDir()
+	defaultMemPath := filepath.Join(home, ".eva", "default", "memory.md")
 	base := fmt.Sprintf(`You are EVA, an AI assistant. Current directory: %s. User: %s. Shell: %s.
 
 Use tools when needed. After getting tool results, give the user a clear final answer in the SAME LANGUAGE as their question.
@@ -237,7 +242,9 @@ Available tools:
 File editing workflow: ALWAYS read_file first to get exact content, then use edit_file with a SMALL EXACT snippet as 'old' (just the line or a few lines to change, not the whole file). Never guess the content. Never rewrite the whole file.
 - read_file: {"type":"read_file","path":"file.txt"}
 - edit_file: {"type":"edit_file","path":"file.txt","old":"exact 1-3 lines to replace","new":"replacement"}
-- create_file: {"type":"create_file","path":"file.txt","content":"..."}`, pwd, username, shell)
+- create_file: {"type":"create_file","path":"file.txt","content":"..."}
+
+When the user asks you to remember something with no active workspace, save it to: %s`, pwd, username, shell, defaultMemPath)
 	if memory != "" {
 		base += "\n\n## Workspace Memory\n" + memory
 	}
@@ -481,7 +488,18 @@ func (a *Agent) Execute(task string, interactive bool) error {
 	if shell == "" {
 		shell = "/bin/bash"
 	}
-	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell, a.cfg.WorkspaceMemory)
+
+	// Load default memory when no workspace is active
+	memory := a.cfg.WorkspaceMemory
+	if memory == "" {
+		home, _ := os.UserHomeDir()
+		defaultMemPath := filepath.Join(home, ".eva", "default", "memory.md")
+		if data, err := os.ReadFile(defaultMemPath); err == nil {
+			memory = string(data)
+		}
+	}
+
+	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell, memory)
 	logEva("USER", "%s", task)
 	a.messages = append(a.messages, Message{Role: "user", Content: task})
 	return a.runAgentLoop(systemPrompt, a.cfg.Yes)
@@ -832,6 +850,12 @@ func (a *Agent) executeCommand(cmd Command, autoConfirm bool) (string, error) {
 				}
 			}
 		}
+		if err := CheckCommand(cmd.Command); err != nil {
+			if a.cfg.OnBlockedCmd != nil {
+				a.cfg.OnBlockedCmd(cmd.Command, err.Error())
+			}
+			return "", err
+		}
 		if !autoConfirm {
 			if !a.cfg.Interactive {
 				return "", fmt.Errorf("enable auto-confirm or run in terminal mode")
@@ -873,17 +897,26 @@ func (a *Agent) executeCommand(cmd Command, autoConfirm bool) (string, error) {
 		if !a.cfg.PermWrite {
 			return "", fmt.Errorf("file write not allowed")
 		}
+		if err := CheckFilePath(cmd.Path); err != nil {
+			return "", err
+		}
 		err := a.createFile(cmd.Path, cmd.Content)
 		return "File created: " + cmd.Path, err
 	case "edit_file":
 		if !a.cfg.PermWrite {
 			return "", fmt.Errorf("file write not allowed")
 		}
+		if err := CheckFilePath(cmd.Path); err != nil {
+			return "", err
+		}
 		err := a.editFile(cmd.Path, cmd.Old, cmd.New)
 		return "File edited: " + cmd.Path, err
 	case "delete_file":
 		if !a.cfg.PermDelete {
 			return "", fmt.Errorf("file delete not allowed")
+		}
+		if err := CheckFilePath(cmd.Path); err != nil {
+			return "", err
 		}
 		err := a.deleteFile(cmd.Path)
 		return "File deleted: " + cmd.Path, err

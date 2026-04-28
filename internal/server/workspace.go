@@ -13,11 +13,12 @@ import (
 
 // WorkspaceConfig is stored in ~/.eva/workspaces/<id>/config.json
 type WorkspaceConfig struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Path      string `json:"path"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	ID                   string `json:"id"`
+	Name                 string `json:"name"`
+	Path                 string `json:"path"`
+	AllowOutsideWorkspace bool   `json:"allow_outside_workspace"`
+	CreatedAt            string `json:"created_at"`
+	UpdatedAt            string `json:"updated_at"`
 }
 
 func workspacesDir() string {
@@ -137,9 +138,10 @@ func registerWorkspaceHandlers() {
 				return
 			}
 			var body struct {
-				Name   string `json:"name"`
-				Path   string `json:"path"`
-				Memory string `json:"memory"`
+				Name                  string `json:"name"`
+				Path                  string `json:"path"`
+				Memory                string `json:"memory"`
+				AllowOutsideWorkspace *bool  `json:"allow_outside_workspace"`
 			}
 			json.NewDecoder(r.Body).Decode(&body)
 			if body.Name != "" {
@@ -147,6 +149,9 @@ func registerWorkspaceHandlers() {
 			}
 			if body.Path != "" {
 				cfg.Path = body.Path
+			}
+			if body.AllowOutsideWorkspace != nil {
+				cfg.AllowOutsideWorkspace = *body.AllowOutsideWorkspace
 			}
 			cfg.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 			saveWorkspace(cfg)

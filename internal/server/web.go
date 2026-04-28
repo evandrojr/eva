@@ -45,11 +45,11 @@ func Run(args []string, webFS embed.FS) error {
 	}
 
 	if cfg.Execute == "" && cfg.ExecuteFile == "" && !cfg.Interactive && !cfg.Terminal && !cfg.Web && !cfg.Install {
-		return runWeb(cfg.Port, cfg.Lan, webFS)
+		return runWebWithConfig(cfg.Port, cfg.Lan, cfg.TerminalEnabled, webFS)
 	}
 
 	if cfg.Web {
-		return runWeb(cfg.Port, cfg.Lan, webFS)
+		return runWebWithConfig(cfg.Port, cfg.Lan, cfg.TerminalEnabled, webFS)
 	}
 
 	if cfg.Install {
@@ -153,12 +153,43 @@ func saveConversation(sessionID string, ag *agent.Agent) {
 }
 
 func runWeb(port string, lan bool, webFS embed.FS) error {
+	return runWebWithConfig(port, lan, false, webFS)
+}
+
+func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS) error {
+	terminalEnabled = enableTerminal
 	killExistingEvaOnPort(port)
 
 	logFile, err := os.OpenFile("/tmp/eva.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err == nil {
 		log.SetOutput(logFile)
 	}
+
+	http.HandleFunc("/favicon.svg", func(w http.ResponseWriter, r *http.Request) {
+		data, _ := webFS.ReadFile("web/favicon.svg")
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		w.Write(data)
+	})
+
+	http.HandleFunc("/xterm.min.js", func(w http.ResponseWriter, r *http.Request) {
+		data, _ := webFS.ReadFile("web/xterm.min.js")
+		w.Header().Set("Content-Type", "application/javascript")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		w.Write(data)
+	})
+	http.HandleFunc("/xterm.css", func(w http.ResponseWriter, r *http.Request) {
+		data, _ := webFS.ReadFile("web/xterm.css")
+		w.Header().Set("Content-Type", "text/css")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		w.Write(data)
+	})
+	http.HandleFunc("/xterm-addon-fit.min.js", func(w http.ResponseWriter, r *http.Request) {
+		data, _ := webFS.ReadFile("web/xterm-addon-fit.min.js")
+		w.Header().Set("Content-Type", "application/javascript")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		w.Write(data)
+	})
 
 	http.HandleFunc("/marked.min.js", func(w http.ResponseWriter, r *http.Request) {
 		data, _ := webFS.ReadFile("web/marked.min.js")
@@ -299,6 +330,38 @@ func runWeb(port string, lan bool, webFS embed.FS) error {
 		json.NewEncoder(w).Encode(map[string]int{"bytes": ag.SystemPromptBytes()})
 	})
 
+	// GET/PUT /default/file?file=memory.md|kanban.md|requirements.md
+	http.HandleFunc("/default/file", func(w http.ResponseWriter, r *http.Request) {
+		file := r.URL.Query().Get("file")
+		allowed := map[string]bool{"memory.md": true, "kanban.md": true, "requirements.md": true}
+		if !allowed[file] {
+			http.Error(w, "invalid file", 400)
+			return
+		}
+		home, _ := os.UserHomeDir()
+		dir := filepath.Join(home, ".eva", "default")
+		os.MkdirAll(dir, 0755)
+		path := filepath.Join(dir, file)
+
+		if r.Method == "GET" {
+			data, _ := os.ReadFile(path)
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.Write(data)
+			return
+		}
+		if r.Method == "PUT" || r.Method == "POST" {
+			var body struct {
+				Content string `json:"content"`
+			}
+			json.NewDecoder(r.Body).Decode(&body)
+			os.WriteFile(path, []byte(body.Content), 0644)
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"ok":true}`))
+			return
+		}
+		http.Error(w, "method not allowed", 405)
+	})
+
 	http.HandleFunc("/logs", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-cache")
@@ -333,10 +396,19 @@ func runWeb(port string, lan bool, webFS embed.FS) error {
 	registerWorkspaceHandlers()
 	registerTelegramHandlers()
 	registerFileTransferHandlers()
+	registerCompactHandler()
+	registerTerminalHandlers()
 
 	http.HandleFunc("/files/", func(w http.ResponseWriter, r *http.Request) {
 		home, _ := os.UserHomeDir()
 		allowedDirs := []string{home, "."}
+
+		// Restrict to workspace path if workspace_id provided and allow_outside=false
+		if wsID := r.URL.Query().Get("workspace_id"); wsID != "" {
+			if ws, err := loadWorkspace(wsID); err == nil && ws.Path != "" && !ws.AllowOutsideWorkspace {
+				allowedDirs = []string{ws.Path}
+			}
+		}
 
 		if r.Method == "GET" {
 			path := r.URL.Query().Get("path")
@@ -456,6 +528,22 @@ func runWeb(port string, lan bool, webFS embed.FS) error {
 			}
 		}
 
+		// Notify Telegram when harness blocks a command
+		agCfg.OnBlockedCmd = func(blockedCmd, reason string) {
+			if tgBot == nil || !tgBot.IsRunning() {
+				return
+			}
+			cfg := loadTelegramConfig()
+			msg := fmt.Sprintf("🚫 <b>Comando bloqueado pelo harness</b>\n\n"+
+				"<b>Motivo:</b> %s\n\n"+
+				"<b>Comando:</b>\n<pre>%s</pre>\n\n"+
+				"Execute manualmente se necessário.",
+				reason, blockedCmd)
+			for _, uid := range cfg.AllowedUsers {
+				tgBot.SendMessage(uid, msg)
+			}
+		}
+
 		sessionMutex.Lock()
 		ag := agent.New(agCfg)
 		home, _ := os.UserHomeDir()
@@ -485,6 +573,7 @@ func runWeb(port string, lan bool, webFS embed.FS) error {
 			"session_id":          sessionID,
 			"messages":            ag.GetMessages(),
 			"system_prompt_bytes": ag.SystemPromptBytes(),
+			"max_tokens":          getMaxTokens(model),
 		})
 	})
 
@@ -501,6 +590,145 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// ─── Model context window sizes (tokens) ─────────────────────────────────────
+
+var modelMaxTokens = map[string]int{
+	"deepseek-chat":       64000,
+	"deepseek-reasoner":   64000,
+	"deepseek-v3":         64000,
+	"deepseek-r1":         64000,
+	"gpt-4o":              128000,
+	"gpt-4o-mini":         128000,
+	"gpt-4-turbo":         128000,
+	"gpt-4":               128000,
+	"gpt-3.5":             16000,
+	"claude-3-5-sonnet":   200000,
+	"claude-3-5-haiku":    200000,
+	"claude-3-opus":       200000,
+	"claude-3-haiku":      200000,
+	"claude-3-sonnet":     200000,
+	"llama-3":             128000,
+	"llama3":              128000,
+	"mistral":             32000,
+	"mixtral":             32000,
+	"gemini-pro":          128000,
+	"gemini-flash":        128000,
+	"qwen":                128000,
+	"minimax":             245000,
+}
+
+const defaultMaxTokens = 64000
+
+func getMaxTokens(model string) int {
+	model = strings.ToLower(model)
+	for k, v := range modelMaxTokens {
+		if strings.Contains(model, k) {
+			return v
+		}
+	}
+	return defaultMaxTokens
+}
+
+// ─── /compact ─────────────────────────────────────────────────────────────────
+
+func registerCompactHandler() {
+	http.HandleFunc("/compact", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" {
+			http.Error(w, "method not allowed", 405)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+
+		sessionID := r.URL.Query().Get("session_id")
+		model := r.URL.Query().Get("model")
+		gateway := r.URL.Query().Get("gateway")
+		if sessionID == "" {
+			http.Error(w, "missing session_id", 400)
+			return
+		}
+
+		home, _ := os.UserHomeDir()
+		convPath := filepath.Join(home, ".eva", "conversations", sessionID+".json")
+		convData, err := os.ReadFile(convPath)
+		if err != nil {
+			http.Error(w, "conversation not found", 404)
+			return
+		}
+		var msgs []agent.Message
+		if err := json.Unmarshal(convData, &msgs); err != nil || len(msgs) == 0 {
+			http.Error(w, "empty conversation", 400)
+			return
+		}
+
+		// Build conversation text for summarization
+		var sb strings.Builder
+		for _, m := range msgs {
+			if m.Content != "" {
+				sb.WriteString(m.Role + ": " + m.Content + "\n\n")
+			}
+		}
+
+		gatewayURL := agent.GatewayURL
+		if gateway != "" {
+			gatewayURL = gateway
+		}
+		if model == "" {
+			model = "deepseek-chat"
+		}
+
+		summaryPrompt := []map[string]any{
+			{"role": "system", "content": "You are a helpful assistant. Summarize the following conversation into a compact but complete summary that preserves all important facts, decisions, code snippets, file paths, and context. Write in the same language as the conversation. Be thorough but concise."},
+			{"role": "user", "content": "Summarize this conversation:\n\n" + sb.String()},
+		}
+
+		reqBody, _ := json.Marshal(map[string]any{
+			"model":       model,
+			"messages":    summaryPrompt,
+			"max_tokens":  2000,
+			"temperature": 0.3,
+		})
+
+		resp, err := http.Post(gatewayURL, "application/json", strings.NewReader(string(reqBody)))
+		if err != nil {
+			http.Error(w, "LLM request failed: "+err.Error(), 502)
+			return
+		}
+		defer resp.Body.Close()
+
+		var llmResp struct {
+			Choices []struct {
+				Message struct {
+					Content string `json:"content"`
+				} `json:"message"`
+			} `json:"choices"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&llmResp); err != nil || len(llmResp.Choices) == 0 {
+			http.Error(w, "invalid LLM response", 502)
+			return
+		}
+		summary := llmResp.Choices[0].Message.Content
+
+		// Replace conversation with summary
+		compacted := []agent.Message{
+			{Role: "user", Content: "[Resumo da conversa anterior — contexto compactado]"},
+			{Role: "assistant", Content: summary},
+		}
+		sessionMutex.Lock()
+		if ag, ok := sessions[sessionID]; ok {
+			ag.SetMessages(compacted)
+		}
+		sessionMutex.Unlock()
+
+		data, _ := json.Marshal(compacted)
+		os.WriteFile(convPath, data, 0644)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"messages": compacted,
+			"summary":  summary,
+		})
+	})
 }
 
 // ─── File Transfer ────────────────────────────────────────────────────────────

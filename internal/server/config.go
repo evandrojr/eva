@@ -12,22 +12,23 @@ import (
 
 // Config holds all CLI configuration.
 type Config struct {
-	Execute      string
-	ExecuteFile  string
-	Model        string
-	Interactive  bool
-	Terminal     bool
-	Web          bool
-	Lan          bool
-	Port         string
-	Install      bool
-	Session      bool
-	Yes          bool
-	Setup        bool
-	Help         bool
-	PermInternet bool
-	Verbose      bool
-	PermExec     bool
+	Execute         string
+	ExecuteFile     string
+	Model           string
+	Interactive     bool
+	Terminal        bool
+	Web             bool
+	Lan             bool
+	Port            string
+	Install         bool
+	Session         bool
+	Yes             bool
+	Setup           bool
+	Help            bool
+	PermInternet    bool
+	Verbose         bool
+	PermExec        bool
+	TerminalEnabled bool // enable web terminal (not settable via HTTP)
 }
 
 func ParseArgs(args []string) (Config, error) {
@@ -58,6 +59,7 @@ func ParseArgs(args []string) (Config, error) {
 	fs.BoolVar(&cfg.Verbose, "verbose", false, "Enable verbose output")
 	fs.BoolVar(&cfg.Help, "h", false, "Show this help")
 	fs.BoolVar(&cfg.Setup, "setup", false, "Setup API keys")
+	fs.BoolVar(&cfg.TerminalEnabled, "terminal", false, "Enable web terminal (PTY) — cannot be enabled via HTTP")
 
 	if err := fs.Parse(args[1:]); err != nil {
 		if err == flag.ErrHelp {
