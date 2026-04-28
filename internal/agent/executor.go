@@ -139,6 +139,16 @@ func (a *Agent) SetMessages(msgs []Message) {
 	a.messages = msgs
 }
 
+func (a *Agent) SystemPromptBytes() int {
+	pwd, _ := os.Getwd()
+	usr, _ := user.Current()
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		shell = "/bin/bash"
+	}
+	return len(buildSystemPrompt(pwd, usr.Username, shell))
+}
+
 func (a *Agent) GetMessages() []Message {
 	return a.messages
 }

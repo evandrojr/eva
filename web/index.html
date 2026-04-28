@@ -21,9 +21,12 @@
                 .sidebar button:hover { border-color: #00d4ff; background: #2a2a4e; }
                 .sidebar button.active { background: #00d4ff; color: #0f0f1a; border-color: #00d4ff; }
                 .conversations { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
-                .conversation { padding: 10px 14px; background: #2a2a4e; border-radius: 8px; cursor: pointer; border: 1px solid #3a3a5e; transition: all 0.2s; }
+                .conversation { padding: 10px 14px; background: #2a2a4e; border-radius: 8px; cursor: pointer; border: 1px solid #3a3a5e; transition: all 0.2s; position: relative; }
                 .conversation:hover { border-color: #00d4ff; }
                 .conversation.active { border-color: #00d4ff; background: #1a1a2e; }
+                .conv-delete { position: absolute; top: 6px; right: 8px; background: none; border: none; color: #666; cursor: pointer; font-size: 14px; padding: 0 2px; display: none; line-height: 1; }
+                .conversation:hover .conv-delete { display: block; }
+                .conv-delete:hover { color: #ff4444; }
                 .conv-time { font-size: 11px; color: #888; margin-bottom: 3px; }
                 .conv-title { font-size: 13px; color: #ccc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
                 
@@ -120,7 +123,7 @@
                         <h1>EVA - AI Agent</h1>
                         
                         <div class="tabs">
-                                <button class="tab active" data-tab="cmd">Comando + AI</button>
+                                <button class="tab active" data-tab="cmd">Resenhar</button>
                                 <button class="tab" data-tab="files">Arquivos</button>
                                 <button class="tab" data-tab="settings">Configurações</button>
                         </div>
@@ -204,6 +207,8 @@
                 let gwLogSource = null;
                 let currentSessionId = localStorage.getItem('eva_current_session') || '';
                 let conversations = [];
+                let systemPromptBytes = 0;
+                fetch('/system-prompt-size').then(r=>r.json()).then(d=>{ systemPromptBytes = d.bytes||0; });
                 
                 // Carrega conversas do servidor
                 async function loadConversations() {
@@ -215,7 +220,24 @@
                                 conversations.forEach(c => {
                                         const d = document.createElement('div');
                                         d.className = 'conversation' + (c.id === currentSessionId ? ' active' : '');
+                                        const delBtn = document.createElement('button');
+                                        delBtn.className = 'conv-delete';
+                                        delBtn.textContent = '✕';
+                                        delBtn.title = 'Apagar conversa';
+                                        delBtn.onclick = async (e) => {
+                                                e.stopPropagation();
+                                                if (!confirm('Apagar esta conversa?')) return;
+                                                await fetch('/conversations?id=' + encodeURIComponent(c.id), {method: 'DELETE'});
+                                                if (currentSessionId === c.id) {
+                                                        currentSessionId = '';
+                                                        localStorage.removeItem('eva_current_session');
+                                                        document.getElementById('ai-messages').innerHTML = '';
+                                                        updateContextInfo([], 0);
+                                                }
+                                                loadConversations();
+                                        };
                                         d.innerHTML = '<div class="conv-time">' + c.time + '</div><div class="conv-title">' + (c.title || c.id.substring(0, 16) + '...') + '</div>';
+                                        d.appendChild(delBtn);
                                         d.onclick = () => loadConversation(c.id);
                                         list.appendChild(d);
                                 });
@@ -265,9 +287,11 @@
                         if (n < 1024*1024) return (n/1024).toFixed(1) + ' KB';
                         return (n/1024/1024).toFixed(2) + ' MB';
                 }
-                function updateContextInfo(msgs) {
-                        const bytes = new TextEncoder().encode(JSON.stringify(msgs)).length;
-                        document.getElementById('context-info').textContent = 'Contexto: ' + formatBytes(bytes) + ' (' + msgs.length + ' msgs)';
+                function updateContextInfo(msgs, spBytes) {
+                        const sp = (spBytes !== undefined ? spBytes : systemPromptBytes);
+                        const msgsBytes = new TextEncoder().encode(JSON.stringify(msgs)).length;
+                        const total = sp + msgsBytes;
+                        document.getElementById('context-info').textContent = 'Contexto: ' + formatBytes(total) + ' (' + msgs.length + ' msgs + prompt)';
                 }
                 
                 // Tabs
@@ -385,7 +409,7 @@
                                 speakText(clean);
                                 e.target.querySelector('input').value = '';
                                 
-                                updateContextInfo(data.messages || [{role:'user',content:input},{role:'assistant',content:data.output}]);
+                                updateContextInfo(data.messages || [{role:'user',content:input},{role:'assistant',content:data.output}], data.system_prompt_bytes);
                                 loadConversations();
                         } finally {
                                 btn.disabled = false;

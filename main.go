@@ -262,6 +262,18 @@ func runWeb(port string, lan bool) error {
 		home, _ := os.UserHomeDir()
 		dir := filepath.Join(home, ".eva", "conversations")
 		os.MkdirAll(dir, 0755)
+
+		if r.Method == "DELETE" {
+			id := r.URL.Query().Get("id")
+			if id == "" || strings.ContainsAny(id, "/\\..") {
+				http.Error(w, "invalid id", 400)
+				return
+			}
+			os.Remove(filepath.Join(dir, id+".json"))
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"ok":true}`))
+			return
+		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			json.NewEncoder(w).Encode([]map[string]any{})
@@ -405,15 +417,22 @@ func runWeb(port string, lan bool) error {
 
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(map[string]any{
-				"output":     out,
-				"session_id": sessionID,
-				"messages":   ag.GetMessages(),
+				"output":              out,
+				"session_id":          sessionID,
+				"messages":            ag.GetMessages(),
+				"system_prompt_bytes": ag.SystemPromptBytes(),
 			})
 			return
 		}
 	})
 
 	// Logs endpoints
+	http.HandleFunc("/system-prompt-size", func(w http.ResponseWriter, r *http.Request) {
+		ag := agent.New(agent.Config{})
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]int{"bytes": ag.SystemPromptBytes()})
+	})
+
 	http.HandleFunc("/logs", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-cache")
@@ -450,18 +469,43 @@ func runWeb(port string, lan bool) error {
 
 	// Files endpoints
 	http.HandleFunc("/files/", func(w http.ResponseWriter, r *http.Request) {
+		home, _ := os.UserHomeDir()
+		allowedDirs := []string{home, "."}
+
 		if r.Method == "GET" {
 			path := r.URL.Query().Get("path")
 			if path == "" {
 				path = "."
 			}
-			data, err := os.ReadFile(path)
+
+			// Sanitize: resolve path absoluto
+			absPath, err := filepath.Abs(path)
+			if err != nil {
+				http.Error(w, "invalid path", 400)
+				return
+			}
+
+			// Verifica se está dentro de um diretório permitido
+			allowed := false
+			for _, dir := range allowedDirs {
+				absDir, _ := filepath.Abs(dir)
+				if absPath == absDir || strings.HasPrefix(absPath, absDir+string(filepath.Separator)) {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				http.Error(w, "access denied: path outside allowed directories", 403)
+				return
+			}
+
+			data, err := os.ReadFile(absPath)
 			if err == nil {
 				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 				w.Write(data)
 				return
 			}
-			entries, err := os.ReadDir(path)
+			entries, err := os.ReadDir(absPath)
 			if err != nil {
 				http.Error(w, err.Error(), 400)
 				return
@@ -483,7 +527,29 @@ func runWeb(port string, lan bool) error {
 		if r.Method == "PUT" || r.Method == "POST" {
 			path := r.FormValue("path")
 			content := r.FormValue("content")
-			err := os.WriteFile(path, []byte(content), 0644)
+
+			// Sanitize: resolve path absoluto
+			absPath, err := filepath.Abs(path)
+			if err != nil {
+				http.Error(w, "invalid path", 400)
+				return
+			}
+
+			// Verifica se está dentro de um diretório permitido
+			allowed := false
+			for _, dir := range allowedDirs {
+				absDir, _ := filepath.Abs(dir)
+				if absPath == absDir || strings.HasPrefix(absPath, absDir+string(filepath.Separator)) {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				http.Error(w, "access denied: path outside allowed directories", 403)
+				return
+			}
+
+			err = os.WriteFile(absPath, []byte(content), 0644)
 			if err != nil {
 				http.Error(w, err.Error(), 400)
 				return
