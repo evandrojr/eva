@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"embed"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -20,6 +21,9 @@ import (
 
 	"github.com/eva/agent/internal/agent"
 )
+
+//go:embed web/index.html web/marked.min.js
+var webFiles embed.FS
 
 var sessions = make(map[string]*agent.Agent)
 var sessionMutex sync.Mutex
@@ -213,12 +217,12 @@ func runWeb(port string, lan bool) error {
 	}
 
 	exe, _ := os.Executable()
-	webDir := filepath.Dir(exe) + "/web"
+	_ = exe // binary is self-contained via embed
 
-	http.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir(webDir+"/static"))))
 	http.HandleFunc("/marked.min.js", func(w http.ResponseWriter, r *http.Request) {
+		data, _ := webFiles.ReadFile("web/marked.min.js")
 		w.Header().Set("Content-Type", "application/javascript")
-		http.ServeFile(w, r, webDir+"/marked.min.js")
+		w.Write(data)
 	})
 
 	// Config endpoints
@@ -352,7 +356,9 @@ func runWeb(port string, lan bool) error {
 	// Main handler
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" {
-			http.ServeFile(w, r, webDir+"/index.html")
+			data, _ := webFiles.ReadFile("web/index.html")
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write(data)
 			return
 		}
 		if r.Method == "POST" {
