@@ -1,194 +1,269 @@
 package agent
 
 import (
-	"os"
-	"testing"
+"os"
+"strings"
+"testing"
 )
 
-func TestExecBash(t *testing.T) {
-	tests := []struct {
-		name    string
-		cmd     string
-		wantErr bool
-	}{
-		{"echo hello", "echo hello", false},
-		{"invalid command", "nonexistentcmd123", true},
-	}
+// --- execBash ---
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			a := &Agent{
-				cfg: Config{Interactive: true, Yes: true},
-			}
-			err := a.execBash(tt.cmd)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("execBash() error = %v, wantErr %v", err, tt.wantErr)
-			}
-		})
-	}
+func TestExecBash_Success(t *testing.T) {
+a := &Agent{cfg: Config{}}
+out, err := a.execBash("echo hello")
+if err != nil {
+t.Fatalf("unexpected error: %v", err)
 }
+if !strings.Contains(out, "hello") {
+t.Errorf("output %q does not contain 'hello'", out)
+}
+}
+
+func TestExecBash_InvalidCommand(t *testing.T) {
+a := &Agent{cfg: Config{}}
+_, err := a.execBash("nonexistentcmd123")
+if err == nil {
+t.Error("expected error for invalid command")
+}
+}
+
+// --- createFile / editFile ---
 
 func TestCreateFile(t *testing.T) {
-	a := &Agent{}
-	tmp := t.TempDir()
-	path := tmp + "/test.txt"
-	content := "hello world"
-
-	err := a.createFile(path, content)
-	if err != nil {
-		t.Fatalf("createFile() error = %v", err)
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("ReadFile() error = %v", err)
-	}
-
-	if string(data) != content {
-		t.Errorf("got %s, want %s", string(data), content)
-	}
+a := &Agent{}
+path := t.TempDir() + "/test.txt"
+err := a.createFile(path, "hello world")
+if err != nil {
+t.Fatalf("createFile() error = %v", err)
+}
+data, _ := os.ReadFile(path)
+if string(data) != "hello world" {
+t.Errorf("got %q, want %q", string(data), "hello world")
+}
 }
 
-func TestEditFile(t *testing.T) {
-	a := &Agent{}
-	tmp := t.TempDir()
-	path := tmp + "/test.txt"
-	oldContent := "hello world"
-	newContent := "hello go"
-
-	os.WriteFile(path, []byte(oldContent), 0644)
-
-	err := a.editFile(path, oldContent, newContent)
-	if err != nil {
-		t.Fatalf("editFile() error = %v", err)
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("ReadFile() error = %v", err)
-	}
-
-	if string(data) != newContent {
-		t.Errorf("got %s, want %s", string(data), newContent)
-	}
+func TestEditFile_Success(t *testing.T) {
+a := &Agent{}
+path := t.TempDir() + "/test.txt"
+os.WriteFile(path, []byte("hello world"), 0644)
+err := a.editFile(path, "hello world", "hello go")
+if err != nil {
+t.Fatalf("editFile() error = %v", err)
+}
+data, _ := os.ReadFile(path)
+if string(data) != "hello go" {
+t.Errorf("got %q, want %q", string(data), "hello go")
+}
 }
 
-func TestCommand(t *testing.T) {
-	cmd := Command{
-		Type:    "bash",
-		Command: "ls",
-	}
-
-	if cmd.Type != "bash" {
-		t.Errorf("got %s, want bash", cmd.Type)
-	}
-
-	if cmd.Command != "ls" {
-		t.Errorf("got %s, want ls", cmd.Command)
-	}
+func TestEditFile_OldStrNotFound(t *testing.T) {
+a := &Agent{}
+path := t.TempDir() + "/test.txt"
+os.WriteFile(path, []byte("hello world"), 0644)
+err := a.editFile(path, "does not exist", "replacement")
+if err == nil {
+t.Error("expected error when oldStr not found, got nil")
+}
 }
 
-func TestExecuteCommandReturnsResult(t *testing.T) {
-	a := &Agent{cfg: Config{Interactive: true, Yes: true}}
+// --- executeCommand: permissions ---
 
-	tests := []struct {
-		name        string
-		cmd         Command
-		wantResult  string
-		wantErr    bool
-	}{
-		{
-			name: "bash echo",
-			cmd: Command{
-				Type:    "bash",
-				Command: "echo hello",
-			},
-			wantResult: "Command executed: echo hello",
-			wantErr:   false,
-		},
-		{
-			name: "create file",
-			cmd: Command{
-				Type:    "create_file",
-				Path:    "/tmp/eva_test_file.txt",
-				Content: "test content",
-			},
-			wantResult: "File created: /tmp/eva_test_file.txt",
-			wantErr:   false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result, err := a.executeCommand(tt.cmd, true)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("executeCommand() error = %v, wantErr %v", err, tt.wantErr)
-			}
-			if result == "" && !tt.wantErr {
-				t.Errorf("executeCommand() result = empty, want %s", tt.wantResult)
-			}
-		})
-	}
+func TestExecuteCommand_BashDenied(t *testing.T) {
+a := &Agent{cfg: Config{PermExec: false}}
+_, err := a.executeCommand(Command{Type: "bash", Command: "echo hi"}, true)
+if err == nil || !strings.Contains(err.Error(), "shell execution not allowed") {
+t.Errorf("expected permission error, got %v", err)
+}
 }
 
-func TestHandleResponseSignature(t *testing.T) {
-	a := &Agent{cfg: Config{Interactive: true, Yes: true}}
-
-	resp := `{
-		"choices": [{
-			"message": {
-				"content": "Hello"
-			}
-		}]
-	}`
-
-	hasMore, toolResult, err := a.handleResponse([]byte(resp), false, true)
-	if err != nil {
-		t.Errorf("handleResponse() error = %v", err)
-	}
-	if hasMore {
-		t.Errorf("handleResponse() hasMore = true, want false for text response")
-	}
-	if toolResult != "" {
-		t.Errorf("handleResponse() toolResult = %s, want empty", toolResult)
-	}
+func TestExecuteCommand_BashAllowed(t *testing.T) {
+a := &Agent{cfg: Config{PermExec: true, Yes: true}}
+result, err := a.executeCommand(Command{Type: "bash", Command: "echo allowed"}, true)
+if err != nil {
+t.Fatalf("unexpected error: %v", err)
+}
+if !strings.Contains(result, "allowed") {
+t.Errorf("result %q does not contain 'allowed'", result)
+}
 }
 
-func TestEvalLoopNoGateway(t *testing.T) {
-	a := &Agent{cfg: Config{Model: "test"}}
-
-	reqBody := map[string]any{
-		"messages": []map[string]any{
-			{"role": "user", "content": "test"},
-		},
-	}
-
-	result := a.evalLoop(reqBody, "test result")
-	if result {
-		t.Log("evalLoop returned true - gateway likely unavailable (expected in test without gateway)")
-	}
+func TestExecuteCommand_ReadFileDenied(t *testing.T) {
+a := &Agent{cfg: Config{PermRead: false}}
+_, err := a.executeCommand(Command{Type: "read_file", Path: "/tmp/x"}, true)
+if err == nil || !strings.Contains(err.Error(), "file read not allowed") {
+t.Errorf("expected read denied, got %v", err)
+}
 }
 
-func TestMessageStruct(t *testing.T) {
-	msg := Message{
-		Role:            "assistant",
-		Content:         "test content",
-		ToolCallID:       "call_123",
-		ToolCallFunction: "websearch",
-		ToolCallResult:   "search results",
-	}
-
-	if msg.Role != "assistant" {
-		t.Errorf("got role %s, want assistant", msg.Role)
-	}
-	if msg.ToolCallFunction != "websearch" {
-		t.Errorf("got function %s, want websearch", msg.ToolCallFunction)
-	}
+func TestExecuteCommand_ReadFileAllowed(t *testing.T) {
+path := t.TempDir() + "/hello.txt"
+os.WriteFile(path, []byte("file content"), 0644)
+a := &Agent{cfg: Config{PermRead: true}}
+result, err := a.executeCommand(Command{Type: "read_file", Path: path}, true)
+if err != nil {
+t.Fatalf("unexpected error: %v", err)
 }
+if !strings.Contains(result, "file content") {
+t.Errorf("result %q does not contain file content", result)
+}
+}
+
+func TestExecuteCommand_CreateFileDenied(t *testing.T) {
+a := &Agent{cfg: Config{PermWrite: false}}
+_, err := a.executeCommand(Command{Type: "create_file", Path: "/tmp/x", Content: "data"}, true)
+if err == nil || !strings.Contains(err.Error(), "file write not allowed") {
+t.Errorf("expected write denied, got %v", err)
+}
+}
+
+func TestExecuteCommand_EditFileDenied(t *testing.T) {
+a := &Agent{cfg: Config{PermWrite: false}}
+_, err := a.executeCommand(Command{Type: "edit_file", Path: "/tmp/x", Old: "a", New: "b"}, true)
+if err == nil || !strings.Contains(err.Error(), "file write not allowed") {
+t.Errorf("expected write denied, got %v", err)
+}
+}
+
+func TestExecuteCommand_DeleteFileDenied(t *testing.T) {
+a := &Agent{cfg: Config{PermDelete: false}}
+_, err := a.executeCommand(Command{Type: "delete_file", Path: "/tmp/x"}, true)
+if err == nil || !strings.Contains(err.Error(), "file delete not allowed") {
+t.Errorf("expected delete denied, got %v", err)
+}
+}
+
+func TestExecuteCommand_UnknownType(t *testing.T) {
+a := &Agent{cfg: Config{}}
+_, err := a.executeCommand(Command{Type: "fly_to_moon"}, true)
+if err == nil || !strings.Contains(err.Error(), "unknown command type") {
+t.Errorf("expected unknown type error, got %v", err)
+}
+}
+
+// --- handleResponse JSON varieties ---
+
+func TestHandleResponse_TextContent(t *testing.T) {
+a := &Agent{cfg: Config{}}
+resp := `{"choices":[{"message":{"content":"Hello world"}}]}`
+hasMore, toolResult, err := a.handleResponse([]byte(resp), false, true)
+if err != nil {
+t.Fatalf("unexpected error: %v", err)
+}
+if hasMore {
+t.Error("hasMore should be false for text response")
+}
+if toolResult != "" {
+t.Errorf("toolResult should be empty, got %q", toolResult)
+}
+}
+
+func TestHandleResponse_EmptyContent(t *testing.T) {
+a := &Agent{cfg: Config{}}
+resp := `{"choices":[{"message":{"content":""}}]}`
+hasMore, _, err := a.handleResponse([]byte(resp), false, true)
+if err != nil {
+t.Fatalf("unexpected error: %v", err)
+}
+if hasMore {
+t.Error("hasMore should be false for empty content")
+}
+}
+
+func TestHandleResponse_MalformedJSON(t *testing.T) {
+a := &Agent{cfg: Config{}}
+_, _, err := a.handleResponse([]byte("{bad json"), false, true)
+if err == nil {
+t.Error("expected error for malformed JSON")
+}
+}
+
+func TestHandleResponse_EmptyChoices(t *testing.T) {
+a := &Agent{cfg: Config{}}
+_, _, err := a.handleResponse([]byte(`{"choices":[]}`), false, true)
+if err == nil || !strings.Contains(err.Error(), "no response") {
+t.Errorf("expected 'no response', got %v", err)
+}
+}
+
+func TestHandleResponse_NoChoicesKey(t *testing.T) {
+a := &Agent{cfg: Config{}}
+_, _, err := a.handleResponse([]byte(`{"model":"gpt-4"}`), false, true)
+if err == nil {
+t.Error("expected error when choices missing")
+}
+}
+
+func TestHandleResponse_ToolCallBashAllowed(t *testing.T) {
+a := &Agent{cfg: Config{PermExec: true, Yes: true}}
+resp := `{"choices":[{"message":{"tool_calls":[{"id":"call_1","type":"function","function":{"name":"execute","arguments":"{\"commands\":[{\"type\":\"bash\",\"command\":\"echo from_tool\"}]}"}}]}}]}`
+hasMore, toolResult, err := a.handleResponse([]byte(resp), false, true)
+if err != nil {
+t.Fatalf("unexpected error: %v", err)
+}
+if !hasMore {
+t.Error("hasMore should be true for tool call")
+}
+if !strings.Contains(toolResult, "from_tool") {
+t.Errorf("toolResult %q should contain 'from_tool'", toolResult)
+}
+}
+
+func TestHandleResponse_ToolCallBashDenied(t *testing.T) {
+a := &Agent{cfg: Config{PermExec: false}}
+resp := `{"choices":[{"message":{"tool_calls":[{"id":"call_2","type":"function","function":{"name":"execute","arguments":"{\"commands\":[{\"type\":\"bash\",\"command\":\"rm -rf /\"}]}"}}]}}]}`
+hasMore, toolResult, err := a.handleResponse([]byte(resp), false, true)
+if err != nil {
+t.Fatalf("unexpected error: %v", err)
+}
+if !hasMore {
+t.Error("hasMore should be true even when permission denied")
+}
+if !strings.Contains(toolResult, "shell execution not allowed") {
+t.Errorf("toolResult %q should contain permission error", toolResult)
+}
+}
+
+func TestHandleResponse_WebsearchDenied(t *testing.T) {
+a := &Agent{cfg: Config{PermInternet: false}}
+resp := `{"choices":[{"message":{"tool_calls":[{"id":"call_3","type":"function","function":{"name":"websearch","arguments":"{\"query\":\"golang\"}"}}]}}]}`
+hasMore, toolResult, err := a.handleResponse([]byte(resp), false, true)
+if err != nil {
+t.Fatalf("unexpected error: %v", err)
+}
+if !hasMore {
+t.Error("hasMore should be true for tool call")
+}
+if !strings.Contains(toolResult, "Internet access not allowed") {
+t.Errorf("toolResult %q should contain internet denial", toolResult)
+}
+}
+
+// --- structs ---
+
+func TestCommand_Fields(t *testing.T) {
+cmd := Command{Type: "bash", Command: "ls"}
+if cmd.Type != "bash" || cmd.Command != "ls" {
+t.Errorf("unexpected values: %+v", cmd)
+}
+}
+
+func TestMessage_Fields(t *testing.T) {
+msg := Message{
+Role:             "assistant",
+Content:          "test",
+ToolCallID:       "call_123",
+ToolCallFunction: "websearch",
+}
+if msg.Role != "assistant" || msg.ToolCallFunction != "websearch" {
+t.Errorf("unexpected values: %+v", msg)
+}
+}
+
+// --- benchmark ---
 
 func BenchmarkExecBash(b *testing.B) {
-	for i := 0; i < b.N; i++ {
-		a := &Agent{}
-		a.execBash("echo test")
-	}
+a := &Agent{cfg: Config{PermExec: true, Yes: true}}
+for i := 0; i < b.N; i++ {
+a.execBash("echo test")
+}
 }
