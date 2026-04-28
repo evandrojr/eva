@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -220,6 +221,21 @@ func saveConversation(sessionID string, ag *agent.Agent) {
 
 func runWeb(port string, lan bool, webFS embed.FS) error {
 	return runWebWithConfig(port, lan, false, webFS)
+}
+
+// gatewayLogsURL derives the /logs endpoint from a full gateway chat URL.
+// e.g. "http://localhost:1313/v1/chat/completions" → "http://localhost:1313/logs"
+func gatewayLogsURL(gatewayURL string) string {
+	if gatewayURL == "" {
+		return "http://localhost:1313/logs"
+	}
+	u, err := url.Parse(gatewayURL)
+	if err != nil {
+		return "http://localhost:1313/logs"
+	}
+	u.Path = "/logs"
+	u.RawQuery = ""
+	return u.String()
 }
 
 func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS) error {
@@ -473,14 +489,38 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 	http.HandleFunc("/gwlogs", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-cache")
-		resp, err := http.Get("http://localhost:1313/logs")
-		if err != nil {
-			json.NewEncoder(w).Encode(map[string]any{"logs": []any{}, "error": err.Error()})
+
+		// Derive base URL from configured gateway (strip path, append /logs)
+		gwURL := r.URL.Query().Get("gateway")
+		if gwURL == "" {
+			gwURL = agent.GatewayURL
+		}
+		logsURL := gatewayLogsURL(gwURL)
+
+		resp, err := http.Get(logsURL)
+		if err == nil && resp.StatusCode == 200 {
+			defer resp.Body.Close()
+			data, _ := io.ReadAll(resp.Body)
+			w.Write(data)
 			return
 		}
-		defer resp.Body.Close()
-		data, _ := io.ReadAll(resp.Body)
-		w.Write(data)
+		if resp != nil {
+			resp.Body.Close()
+		}
+
+		// Fallback: read via journalctl when HTTP endpoint unavailable (service mode)
+		out, jErr := exec.Command("journalctl", "-u", "aigatiator", "-n", "200", "--no-pager", "--output=short-iso").Output()
+		if jErr != nil {
+			errMsg := err.Error()
+			if jErr != nil {
+				errMsg += "; journalctl: " + jErr.Error()
+			}
+			json.NewEncoder(w).Encode(map[string]any{"logs": []any{}, "error": errMsg, "source": "error"})
+			return
+		}
+		// Return as plain log entries list for the frontend
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		json.NewEncoder(w).Encode(map[string]any{"logs": []any{}, "raw": lines, "source": "journalctl"})
 	})
 
 	registerWorkspaceHandlers()

@@ -503,7 +503,9 @@ func (a *Agent) Execute(task string, interactive bool) error {
 	memory := a.cfg.WorkspaceMemory
 	if memory == "" {
 		home, _ := os.UserHomeDir()
-		defaultMemPath := filepath.Join(home, ".eva", "default", "memory.md")
+		defaultDir := filepath.Join(home, ".eva", "default")
+		os.MkdirAll(defaultDir, 0755)
+		defaultMemPath := filepath.Join(defaultDir, "memory.md")
 		if data, err := os.ReadFile(defaultMemPath); err == nil {
 			memory = string(data)
 		}
