@@ -249,7 +249,235 @@ eva/
 
 ---
 
-## 7. Implementation Priority
+## 8. Workspace
+
+### 8.1 Overview
+
+Each **workspace** is an isolated context that scopes Eva's working directory, memory, kanban, and requirements to a specific project. The user can create and switch between multiple workspaces from the Web UI.
+
+### 8.2 Workspace Data Model
+
+```
+~/.eva/workspaces/<workspace-id>/
+├── config.json        # workspace metadata + settings
+├── memory.md          # persistent free-text memory for this workspace
+├── kanban.md          # kanban board scoped to this workspace
+└── requirements.md    # project requirements scoped to this workspace
+```
+
+`config.json` schema:
+```json
+{
+  "id": "uuid",
+  "name": "My Project",
+  "path": "/home/eva/my-project",
+  "created_at": "2026-04-28T00:00:00Z",
+  "updated_at": "2026-04-28T00:00:00Z"
+}
+```
+
+### 8.3 Web UI — Workspace Tab
+
+New tab **"Workspace"** added alongside existing tabs.
+
+**Workspace selector (top of sidebar):**
+- Dropdown or list showing all workspaces
+- "New workspace" button
+- Active workspace highlighted
+- Switching workspace reloads: working path, memory, kanban, requirements
+
+**Workspace configuration form:**
+| Field | Type | Description |
+|-------|------|-------------|
+| Name | text | Human-readable label |
+| Working path | text + folder-picker button | Absolute path Eva will operate in |
+| Memory | textarea | Free-text persistent notes Eva reads before each message |
+| Kanban | link/inline viewer | Opens/edits `kanban.md` for this workspace |
+| Requirements | link/inline viewer | Opens/edits `requirements.md` for this workspace |
+
+**Behavior:**
+- When a workspace is active, Eva's `pwd` in system prompt = workspace `path`
+- Memory content is prepended to system prompt as `## Workspace Memory\n<content>`
+- Conversations are tagged with `workspace_id`; sidebar can filter by workspace
+- Kanban and requirements files live inside the workspace directory
+- Deleting a workspace prompts confirmation; removes `~/.eva/workspaces/<id>/` but NOT the working path files
+
+### 8.4 Backend Endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/workspaces` | List all workspaces |
+| POST | `/workspaces` | Create workspace (name, path) |
+| GET | `/workspace?id=X` | Get workspace config + memory |
+| PUT | `/workspace?id=X` | Update config/memory/name/path |
+| DELETE | `/workspace?id=X` | Delete workspace |
+| GET | `/workspace/kanban?id=X` | Get kanban.md content |
+| GET | `/workspace/requirements?id=X` | Get requirements.md content |
+
+### 8.5 Acceptance Criteria
+
+- [ ] WS1: Create workspace with name + path; `config.json` written to disk
+- [ ] WS2: Switch workspace updates system prompt `pwd` and memory
+- [ ] WS3: Memory saved per workspace; changes persist across sessions
+- [ ] WS4: Kanban and requirements files scoped to workspace directory
+- [ ] WS5: Conversations tagged with `workspace_id`; visible in sidebar filter
+- [ ] WS6: Delete workspace removes config dir; working-path files untouched
+- [ ] WS7: Default workspace created on first launch (path = `$HOME`)
+
+---
+
+## 9. File Transfer
+
+### 9.1 Overview
+
+Allow the user to upload files to Eva's working directory and download files from it directly through the Web UI, without needing SSH or filesystem access.
+
+### 9.2 Upload (User → Eva)
+
+- Drag-and-drop area or file picker button in the chat toolbar
+- Files saved to the active workspace `path` (or a configurable `uploads/` subdirectory)
+- Multiple files in one upload supported
+- Max file size: 50 MB per file (configurable in settings)
+- After upload, Eva receives a system message: `File uploaded: <filename> (<size>)`
+- Eva can then read/process the file using `read_file` tool
+
+**Backend endpoint:**
+```
+POST /upload
+Content-Type: multipart/form-data
+Fields: file (multipart), workspace_id, path (optional subdirectory)
+Response: {"filename": "...", "path": "...", "size": N}
+```
+
+**Security:**
+- Destination path validated against workspace `path` (same `isAllowedPath` logic)
+- Filename sanitized: strip path separators, null bytes; reject `..` sequences
+- MIME type checked; disallowed types rejected (configurable blocklist)
+
+### 9.3 Download (Eva → User)
+
+- Any file Eva creates or that exists in the workspace can be downloaded
+- "Download" button appears next to file paths mentioned in chat (pattern: absolute/relative paths in Eva's responses)
+- Explicit download button in the Files tab for any listed file
+- Files streamed with `Content-Disposition: attachment` header
+
+**Backend endpoint:**
+```
+GET /download?path=<absolute-path>
+Response: file stream with Content-Disposition: attachment
+```
+
+**Security:**
+- Path validated with `isAllowedPath` against workspace path + home dir
+- No symlink traversal: `filepath.EvalSymlinks` check before serving
+
+### 9.4 UI Elements
+
+| Element | Location | Description |
+|---------|----------|-------------|
+| 📎 Upload button | Chat toolbar | Opens file picker; uploads to workspace path |
+| Drop zone | Chat area | Drag file onto chat to upload |
+| ⬇ Download link | Chat messages | Auto-detected file paths become download links |
+| Files tab | Sidebar tabs | File browser with download button per file |
+
+### 9.5 Acceptance Criteria
+
+- [ ] FT1: Upload file via button; file appears in workspace path
+- [ ] FT2: Upload via drag-and-drop into chat area
+- [ ] FT3: Eva receives notification message after upload
+- [ ] FT4: Download any file from Files tab
+- [ ] FT5: File paths in chat become clickable download links
+- [ ] FT6: Path traversal rejected on both upload and download
+- [ ] FT7: Files > 50 MB rejected with clear error message
+- [ ] FT8: Filename sanitization strips `..` and path separators
+
+---
+
+## 10. Telegram Bot
+
+### 10.1 Overview
+
+Eva is accessible via a Telegram bot, allowing the user to send messages and receive responses on mobile or desktop without opening the Web UI. Each Telegram user is mapped to a session; conversation history is shared with the Web UI.
+
+### 10.2 Configuration
+
+**Settings tab — Telegram section:**
+- **Bot Token** field: text input for `123456:ABC-DEF...` token from BotFather
+- After saving, token is stored encrypted (or at minimum not echoed)
+- Display: only first 6 and last 4 characters shown, rest replaced with `•`
+  - Example: `123456:••••••••••••••••••••••••••••ABC4`
+- "Test connection" button: calls Telegram API `getMe` and shows bot username if valid
+- "Start bot" / "Stop bot" toggle: controls whether the bot process is running
+- Bot status indicator: 🟢 running / 🔴 stopped / 🟡 connecting
+
+**Storage:** token saved to `~/.eva/config.json` field `telegram_token` (value stored as-is; masking is UI-only)
+
+### 10.3 Bot Behavior
+
+**Supported commands:**
+| Command | Description |
+|---------|-------------|
+| `/start` | Welcome message + brief help |
+| `/new` | Start a new conversation (new session ID) |
+| `/workspace <name>` | Switch active workspace |
+| `/status` | Show current workspace, model, permissions |
+| Any text | Sent to Eva as a chat message; response returned |
+
+**Message flow:**
+```
+Telegram user → Telegram API → Eva bot handler
+    → agent.Execute(msg, sessionID)
+    → response text
+    → Telegram API → Telegram user
+```
+
+- Each Telegram `chat_id` maps to a persistent `session_id` in `~/.eva/conversations/`
+- Markdown responses formatted for Telegram (`parse_mode=MarkdownV2`)
+- Long responses split into multiple messages (Telegram 4096-char limit)
+- File uploads in Telegram: Eva receives file, saves to workspace, confirms with path
+- Eva can send files back via `sendDocument` API call
+
+**Permissions:** Telegram bot uses the same permission model as Web UI. Default permissions for bot are read from `~/.eva/config.json` `telegram_permissions` section.
+
+**Security:**
+- Bot only responds to `allowed_users` list (Telegram user IDs) configurable in settings
+- Empty `allowed_users` = bot responds to nobody (safe default)
+- Token never logged or included in error messages
+
+### 10.4 Backend Architecture
+
+```
+internal/telegram/
+├── bot.go        # Bot lifecycle: start, stop, polling loop
+├── handler.go    # Message routing and command handling
+└── formatter.go  # Markdown → Telegram MarkdownV2 conversion
+```
+
+Bot runs as a goroutine started/stopped via `/telegram/start` and `/telegram/stop` endpoints. Uses `getUpdates` long-polling (no webhook required, simpler deployment).
+
+### 10.5 Backend Endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/telegram/status` | Returns `{running, bot_username, error}` |
+| POST | `/telegram/start` | Starts the bot polling goroutine |
+| POST | `/telegram/stop` | Stops the bot polling goroutine |
+| POST | `/telegram/test` | Calls `getMe`; returns bot info or error |
+
+### 10.6 Acceptance Criteria
+
+- [ ] TG1: Token saved to config; displayed masked after entry
+- [ ] TG2: "Test connection" validates token and shows bot username
+- [ ] TG3: Start/Stop bot toggle works; status indicator updates
+- [ ] TG4: Text messages to bot reach Eva and response returned
+- [ ] TG5: `/new` command creates fresh session
+- [ ] TG6: `/status` returns current workspace + model
+- [ ] TG7: Long responses split correctly at 4096 chars
+- [ ] TG8: Bot ignores messages from users not in `allowed_users`
+- [ ] TG9: Token never appears in logs or error responses
+- [ ] TG10: File sent to bot saved to workspace; confirmation returned
+- [ ] TG11: Eva can send files back via Telegram `sendDocument`
+
 
 1. **Phase 1:** CLI parser + basic gateway call
 2. **Phase 2:** Command execution
