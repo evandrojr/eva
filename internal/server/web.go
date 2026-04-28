@@ -150,32 +150,52 @@ func Run(args []string, webFS embed.FS) error {
 }
 
 func killExistingEvaOnPort(port string) {
-	conn, err := net.DialTimeout("tcp", "localhost:"+port, 2*time.Second)
+	// Verifica se a porta está em uso
+	conn, err := net.DialTimeout("tcp", "localhost:"+port, time.Second)
 	if err != nil {
-		return
+		return // porta livre
 	}
 	conn.Close()
 
-	cmd := exec.Command("sh", "-c", fmt.Sprintf("lsof -ti tcp:%s -sTCP:LISTEN", port))
-	out, err := cmd.Output()
-	if err != nil || len(out) == 0 {
-		return
+	fmt.Printf("Porta %s em uso — encerrando processo anterior...\n", port)
+
+	// Tenta fuser primeiro (disponível na maioria das distros Linux)
+	if out, err := exec.Command("fuser", port+"/tcp").Output(); err == nil {
+		pid := strings.TrimSpace(string(out))
+		if pid != "" {
+			exec.Command("fuser", "-k", port+"/tcp").Run()
+			waitPortFree(port)
+			return
+		}
 	}
-	pid := strings.TrimSpace(string(out))
-	if pid == "" {
+
+	// Fallback: lsof
+	if out, err := exec.Command("sh", "-c", fmt.Sprintf("lsof -ti tcp:%s -sTCP:LISTEN", port)).Output(); err == nil {
+		for _, pid := range strings.Fields(string(out)) {
+			exec.Command("kill", pid).Run()
+		}
+		waitPortFree(port)
 		return
 	}
 
-	cmd = exec.Command("ps", "-p", pid, "-o", "comm=")
-	out, err = cmd.Output()
-	if err != nil {
-		return
+	// Fallback: ss
+	if out, err := exec.Command("sh", "-c", fmt.Sprintf(`ss -tlnp "sport = :%s" | awk 'NR>1{print $0}' | grep -oP 'pid=\K[0-9]+'`, port)).Output(); err == nil {
+		for _, pid := range strings.Fields(string(out)) {
+			exec.Command("kill", pid).Run()
+		}
+		waitPortFree(port)
 	}
-	comm := strings.TrimSpace(string(out))
-	if strings.Contains(strings.ToLower(comm), "eva") {
-		fmt.Printf("Matando eva anterior (PID %s) na porta %s...\n", pid, port)
-		exec.Command("kill", "-9", pid).Run()
-		time.Sleep(1 * time.Second)
+}
+
+// waitPortFree aguarda até 5s a porta ficar disponível.
+func waitPortFree(port string) {
+	for i := 0; i < 50; i++ {
+		time.Sleep(100 * time.Millisecond)
+		conn, err := net.DialTimeout("tcp", "localhost:"+port, 200*time.Millisecond)
+		if err != nil {
+			return // livre
+		}
+		conn.Close()
 	}
 }
 
