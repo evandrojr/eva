@@ -505,6 +505,38 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 
 			// Strip common anti-JSON prefixes like )]}',\n
 			data = bytes.TrimPrefix(data, []byte(")]}'\n"))
+
+			// If initial response is JSON that contains a logs endpoint, follow it
+			var probe map[string]any
+			if json.Unmarshal(data, &probe) == nil {
+				// Accept multiple possible keys
+				if v, ok := probe["logs_endpoint"]; ok {
+					if s, ok2 := v.(string); ok2 && s != "" {
+						if r2, e2 := http.Get(s); e2 == nil && r2.StatusCode == 200 {
+							b2, _ := io.ReadAll(r2.Body)
+							r2.Body.Close()
+							data = b2
+						}
+					}
+				} else if v, ok := probe["logs_url"]; ok {
+					if s, ok2 := v.(string); ok2 && s != "" {
+						if r2, e2 := http.Get(s); e2 == nil && r2.StatusCode == 200 {
+							b2, _ := io.ReadAll(r2.Body)
+							r2.Body.Close()
+							data = b2
+						}
+					}
+				} else if v, ok := probe["endpoint"]; ok {
+					if s, ok2 := v.(string); ok2 && s != "" {
+						if r2, e2 := http.Get(s); e2 == nil && r2.StatusCode == 200 {
+							b2, _ := io.ReadAll(r2.Body)
+							r2.Body.Close()
+							data = b2
+						}
+					}
+				}
+			}
+
 			// If valid JSON, pass through
 			if json.Valid(data) {
 				w.Write(data)
