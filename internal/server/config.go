@@ -147,27 +147,31 @@ func InstallService(port string) error {
 	if err := run("id", "-u", evaUser); err != nil {
 		fmt.Printf("Criando usuário de sistema '%s'...\n", evaUser)
 		if err := run("useradd",
-			"--system",
-			"--no-create-home",
-			"--home-dir", evaHome,
-			"--shell", "/sbin/nologin",
-			"--comment", "EVA AI Agent",
+			"-r",           // system user
+			"-M",           // não criar home automaticamente
+			"-d", evaHome,  // home dir no passwd
+			"-s", "/sbin/nologin",
+			"-c", "EVA AI Agent",
 			evaUser,
 		); err != nil {
 			return fmt.Errorf("criar usuário %s: %w", evaUser, err)
 		}
 	} else {
-		fmt.Printf("Usuário '%s' já existe.\n", evaUser)
+		fmt.Printf("Usuário '%s' já existe — corrigindo home dir...\n", evaUser)
+		// Garante que o home no passwd aponta para evaHome
+		run("usermod", "-d", evaHome, evaUser)
 	}
 
-	// ── 2. Criar diretório home do usuário eva ────────────────────────────────
-	if err := os.MkdirAll(evaHome, 0750); err != nil {
-		return fmt.Errorf("criar %s: %w", evaHome, err)
+	// ── 2. Criar diretório home e .eva/ do usuário eva ────────────────────────
+	evaDataDir := filepath.Join(evaHome, ".eva")
+	if err := os.MkdirAll(evaDataDir, 0750); err != nil {
+		return fmt.Errorf("criar %s: %w", evaDataDir, err)
 	}
-	if err := run("chown", evaUser+":"+evaUser, evaHome); err != nil {
+	if err := run("chown", "-R", evaUser+":"+evaUser, evaHome); err != nil {
 		return fmt.Errorf("chown %s: %w", evaHome, err)
 	}
 	fmt.Printf("Diretório home: %s\n", evaHome)
+	fmt.Printf("Configs em:    %s\n", evaDataDir)
 
 	// ── 3. Copiar binário para /usr/local/bin/eva ────────────────────────────
 	execPath, err := os.Executable()
