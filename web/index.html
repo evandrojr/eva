@@ -485,10 +485,12 @@
 
                         recognition.onresult = e => {
                                 const text = e.results[0][0].transcript;
-                                document.querySelector('input[name="command"]').value = text;
+                                const input = document.querySelector('input[name="command"]');
+                                input.value = text;
+                                input.focus();
+                                input.setSelectionRange(text.length, text.length);
                                 micBtn.classList.remove('listening');
                                 micBtn.textContent = '🎙️';
-                                document.getElementById('cmd-form').dispatchEvent(new Event('submit', {bubbles:true, cancelable:true}));
                         };
                         recognition.onerror = () => { micBtn.classList.remove('listening'); micBtn.textContent = '🎙️'; };
                         recognition.onend = () => { micBtn.classList.remove('listening'); micBtn.textContent = '🎙️'; };
