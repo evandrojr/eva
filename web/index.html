@@ -114,6 +114,11 @@
         <div class="sidebar">
                 <h2>EVA 👩‍🦰</h2>
                 <button id="new-chat-btn">+ Nova Conversa</button>
+                <div style="margin-top:8px;">
+                        <select id="workspace-select" style="width:100%;padding:8px 10px;background:#2a2a4e;border:1px solid #3a3a5e;color:#eee;border-radius:8px;font-size:13px;cursor:pointer;">
+                                <option value="">— Sem workspace —</option>
+                        </select>
+                </div>
                 <div class="conversations" id="conversations-list"></div>
         </div>
         
@@ -122,18 +127,20 @@
                 <div class="container">
                         <h1>EVA - AI Agent</h1>
                         
-                        <div class="tabs">
-                                <button class="tab active" data-tab="cmd">Resenhar</button>
-                                <button class="tab" data-tab="files">Arquivos</button>
-                                <button class="tab" data-tab="settings">Configurações</button>
-                        </div>
+                <div class="tabs">
+                        <button class="tab active" data-tab="cmd">Resenhar</button>
+                        <button class="tab" data-tab="workspace">Workspace</button>
+                        <button class="tab" data-tab="files">Arquivos</button>
+                        <button class="tab" data-tab="settings">Configurações</button>
+                </div>
                         
                         <div id="cmd-tab">
                                 <div id="ai-messages"></div>
                                 <div class="context-info" id="context-info"></div>
                                 <form id="cmd-form" style="margin-bottom: 20px;">
-                                        <div class="cmd-row">
+                                <div class="cmd-row">
                                                 <input class="cmd" name="command" placeholder="Digite ou fale..." autofocus>
+                                                <label id="upload-label" title="Enviar arquivo" style="cursor:pointer;padding:10px 14px;background:#2a2a4e;border:1px solid #3a3a5e;border-radius:8px;font-size:16px;transition:all 0.2s;" onmouseover="this.style.borderColor='#00d4ff'" onmouseout="this.style.borderColor='#3a3a5e'">📎<input type="file" id="upload-input" style="display:none"></label>
                                                 <button type="button" id="mic-btn" title="Falar">🎙️</button>
                                                 <button type="submit">Executar</button>
                                         </div>
@@ -169,6 +176,34 @@
                                 <textarea id="editor" rows="20" placeholder="Conteúdo do arquivo..."></textarea>
                                 <button id="save-btn" class="hidden">Salvar</button>
                         </div>
+
+                        <div id="workspace-tab" class="hidden">
+                                <div class="settings-section">
+                                        <h3>Workspaces</h3>
+                                        <div style="display:flex;gap:8px;margin-bottom:12px;">
+                                                <input type="text" id="ws-name" placeholder="Nome do workspace" style="flex:1">
+                                                <input type="text" id="ws-path" placeholder="Caminho (ex: /home/eva/meu-projeto)" style="flex:2">
+                                                <button id="ws-create-btn">Criar</button>
+                                        </div>
+                                        <div id="ws-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+                                </div>
+                                <div id="ws-detail" class="hidden">
+                                        <div class="settings-section">
+                                                <h3 id="ws-detail-name"></h3>
+                                                <p style="font-size:12px;color:#888;margin-bottom:8px;">Caminho: <span id="ws-detail-path"></span></p>
+                                                <div style="display:flex;gap:8px;margin-bottom:8px;">
+                                                        <button class="ws-file-btn" data-file="memory.md" style="background:#2a2a4e;color:#eee;padding:8px 14px;font-size:13px;">📝 Memória</button>
+                                                        <button class="ws-file-btn" data-file="kanban.md" style="background:#2a2a4e;color:#eee;padding:8px 14px;font-size:13px;">📋 Kanban</button>
+                                                        <button class="ws-file-btn" data-file="requirements.md" style="background:#2a2a4e;color:#eee;padding:8px 14px;font-size:13px;">📌 Requisitos</button>
+                                                </div>
+                                                <textarea id="ws-file-editor" rows="18" placeholder="Conteúdo..." style="width:100%;background:#0f0f1a;color:#eee;border:1px solid #2a2a4e;border-radius:8px;padding:12px;font-size:13px;font-family:monospace;"></textarea>
+                                                <div style="display:flex;gap:8px;margin-top:8px;">
+                                                        <button id="ws-file-save-btn">Salvar</button>
+                                                        <button id="ws-delete-btn" style="background:#442233;">🗑 Apagar Workspace</button>
+                                                </div>
+                                        </div>
+                                </div>
+                        </div>
                         
                         <div id="settings-tab" class="hidden">
                                 <div class="settings-section">
@@ -196,6 +231,23 @@
                                         </div>
                                 </div>
                                 <button id="save-settings-btn">Salvar Configurações</button>
+
+                                <div class="settings-section" style="margin-top:16px;">
+                                        <h3>Telegram Bot</h3>
+                                        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
+                                                <span id="tg-status-dot" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#666;"></span>
+                                                <span id="tg-status-text" style="font-size:13px;color:#888;">Desconectado</span>
+                                                <span id="tg-username" style="font-size:12px;color:#00d4ff;"></span>
+                                        </div>
+                                        <input type="password" id="tg-token-input" placeholder="Token do bot (não preenchido = manter atual)" style="width:100%;padding:10px 14px;border-radius:6px;border:1px solid #2a2a4e;margin-bottom:4px;font-size:14px;background:#0f0f1a;color:#eee;">
+                                        <div id="tg-token-masked" style="font-size:12px;color:#888;margin-bottom:8px;font-family:monospace;"></div>
+                                        <input type="text" id="tg-allowed-users" placeholder="IDs Telegram permitidos (separados por vírgula)" style="width:100%;padding:10px 14px;border-radius:6px;border:1px solid #2a2a4e;margin-bottom:10px;font-size:14px;background:#0f0f1a;color:#eee;">
+                                        <div style="display:flex;gap:8px;">
+                                                <button id="tg-save-btn" style="background:#2a2a4e;color:#eee;">Salvar Config</button>
+                                                <button id="tg-start-btn">▶ Iniciar Bot</button>
+                                                <button id="tg-stop-btn" style="background:#442233;color:#eee;">⏹ Parar Bot</button>
+                                        </div>
+                                </div>
                         </div>
                 </div>
         </div>
@@ -206,8 +258,12 @@
                 let logSource = null;
                 let gwLogSource = null;
                 let currentSessionId = localStorage.getItem('eva_current_session') || '';
+                let currentWorkspaceId = localStorage.getItem('eva_current_workspace') || '';
                 let conversations = [];
+                let workspaces = [];
                 let systemPromptBytes = 0;
+                let currentWsId = '';
+                let currentWsFile = '';
                 fetch('/system-prompt-size').then(r=>r.json()).then(d=>{ systemPromptBytes = d.bytes||0; });
                 
                 // Carrega conversas do servidor
@@ -302,8 +358,11 @@
                                 const tab = t.dataset.tab;
                                 document.getElementById('cmd-tab').classList.toggle('hidden', tab !== 'cmd');
                                 document.getElementById('files-tab').classList.toggle('hidden', tab !== 'files');
+                                document.getElementById('workspace-tab').classList.toggle('hidden', tab !== 'workspace');
                                 document.getElementById('settings-tab').classList.toggle('hidden', tab !== 'settings');
                                 if (tab === 'files') loadFiles(currentPath);
+                                if (tab === 'workspace') loadWorkspaces();
+                                if (tab === 'settings') loadTelegramStatus();
                         });
                 });
                 
@@ -380,6 +439,7 @@
                         const formData = new FormData();
                         formData.append('command', input);
                         if (currentSessionId) formData.append('session_id', currentSessionId);
+                        if (currentWorkspaceId) formData.append('workspace_id', currentWorkspaceId);
                         ['model','gateway','firecrawl'].forEach(k => {
                                 const v = localStorage.getItem('eva_'+k);
                                 if (v) formData.append(k, v);
@@ -555,12 +615,205 @@
                         window.speechSynthesis.speak(utt);
                 }
 
+                // ── Upload ───────────────────────────────────────────────────
+                document.getElementById('upload-input').addEventListener('change', async e => {
+                        const file = e.target.files[0];
+                        if (!file) return;
+                        const fd = new FormData();
+                        fd.append('file', file);
+                        try {
+                                const res = await fetch('/upload', { method: 'POST', body: fd });
+                                const data = await res.json();
+                                const input = document.querySelector('input[name="command"]');
+                                const note = `[arquivo enviado: ${data.name} → ${data.path}] `;
+                                input.value = (input.value ? input.value + ' ' : '') + note;
+                                input.focus();
+                        } catch(err) {
+                                alert('Erro no upload: ' + err.message);
+                        }
+                        e.target.value = '';
+                });
+
+                // Drag-drop upload na área de mensagens
+                const aiMsgsEl = document.getElementById('ai-messages');
+                aiMsgsEl.addEventListener('dragover', e => { e.preventDefault(); aiMsgsEl.style.borderColor='#00d4ff'; });
+                aiMsgsEl.addEventListener('dragleave', () => { aiMsgsEl.style.borderColor=''; });
+                aiMsgsEl.addEventListener('drop', async e => {
+                        e.preventDefault();
+                        aiMsgsEl.style.borderColor='';
+                        const files = e.dataTransfer.files;
+                        for (const file of files) {
+                                const fd = new FormData();
+                                fd.append('file', file);
+                                try {
+                                        const res = await fetch('/upload', { method: 'POST', body: fd });
+                                        const data = await res.json();
+                                        const input = document.querySelector('input[name="command"]');
+                                        input.value = (input.value ? input.value + '\n' : '') + `[arquivo: ${data.path}]`;
+                                } catch(err) {}
+                        }
+                });
+
+                // ── Workspace ────────────────────────────────────────────────
+                async function loadWorkspaces() {
+                        try {
+                                const res = await fetch('/workspaces');
+                                workspaces = await res.json();
+                                // Update sidebar select
+                                const sel = document.getElementById('workspace-select');
+                                const prev = sel.value;
+                                sel.innerHTML = '<option value="">— Sem workspace —</option>';
+                                workspaces.forEach(w => {
+                                        const opt = document.createElement('option');
+                                        opt.value = w.id;
+                                        opt.textContent = w.name;
+                                        sel.appendChild(opt);
+                                });
+                                if (prev) sel.value = prev;
+                                // Update workspace tab list
+                                const list = document.getElementById('ws-list');
+                                if (!list) return;
+                                list.innerHTML = '';
+                                workspaces.forEach(w => {
+                                        const row = document.createElement('div');
+                                        row.style.cssText = 'display:flex;align-items:center;gap:8px;background:#2a2a4e;padding:10px 14px;border-radius:8px;border:1px solid #3a3a5e;cursor:pointer;';
+                                        row.innerHTML = `<span style="flex:1;font-size:14px;">${w.name}</span><span style="font-size:11px;color:#888;max-width:200px;overflow:hidden;text-overflow:ellipsis;">${w.path}</span>`;
+                                        row.onclick = () => openWorkspace(w.id);
+                                        list.appendChild(row);
+                                });
+                        } catch(e) {}
+                }
+
+                document.getElementById('workspace-select').addEventListener('change', e => {
+                        currentWorkspaceId = e.target.value;
+                        localStorage.setItem('eva_current_workspace', currentWorkspaceId);
+                });
+
+                document.getElementById('ws-create-btn').addEventListener('click', async () => {
+                        const name = document.getElementById('ws-name').value.trim();
+                        const path = document.getElementById('ws-path').value.trim();
+                        if (!name) { alert('Nome obrigatório'); return; }
+                        await fetch('/workspaces', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({name, path}) });
+                        document.getElementById('ws-name').value = '';
+                        document.getElementById('ws-path').value = '';
+                        loadWorkspaces();
+                });
+
+                async function openWorkspace(id) {
+                        currentWsId = id;
+                        const res = await fetch('/workspace?id=' + id);
+                        const data = await res.json();
+                        document.getElementById('ws-detail').classList.remove('hidden');
+                        document.getElementById('ws-detail-name').textContent = data.workspace.name;
+                        document.getElementById('ws-detail-path').textContent = data.workspace.path;
+                        openWsFile('memory.md');
+                }
+
+                async function openWsFile(file) {
+                        currentWsFile = file;
+                        const res = await fetch('/workspace/file?id=' + currentWsId + '&file=' + file);
+                        document.getElementById('ws-file-editor').value = await res.text();
+                }
+
+                document.querySelectorAll('.ws-file-btn').forEach(b => {
+                        b.addEventListener('click', () => openWsFile(b.dataset.file));
+                });
+
+                document.getElementById('ws-file-save-btn').addEventListener('click', async () => {
+                        const content = document.getElementById('ws-file-editor').value;
+                        await fetch('/workspace/file?id=' + currentWsId + '&file=' + currentWsFile, {
+                                method: 'PUT', headers: {'Content-Type':'application/json'},
+                                body: JSON.stringify({ content })
+                        });
+                        alert('Salvo!');
+                });
+
+                document.getElementById('ws-delete-btn').addEventListener('click', async () => {
+                        if (!confirm('Apagar workspace?')) return;
+                        await fetch('/workspace?id=' + currentWsId, { method: 'DELETE' });
+                        document.getElementById('ws-detail').classList.add('hidden');
+                        if (currentWorkspaceId === currentWsId) {
+                                currentWorkspaceId = '';
+                                localStorage.removeItem('eva_current_workspace');
+                                document.getElementById('workspace-select').value = '';
+                        }
+                        currentWsId = '';
+                        loadWorkspaces();
+                });
+
+                // ── Telegram ─────────────────────────────────────────────────
+                async function loadTelegramConfig() {
+                        try {
+                                const res = await fetch('/telegram/config');
+                                const data = await res.json();
+                                document.getElementById('tg-token-masked').textContent = data.has_token ? 'Token: ' + data.token_masked : 'Token não configurado';
+                                if (data.allowed_users && data.allowed_users.length > 0) {
+                                        document.getElementById('tg-allowed-users').value = data.allowed_users.join(', ');
+                                }
+                        } catch(e) {}
+                }
+
+                async function loadTelegramStatus() {
+                        loadTelegramConfig();
+                        try {
+                                const res = await fetch('/telegram/status');
+                                const data = await res.json();
+                                const dot = document.getElementById('tg-status-dot');
+                                const txt = document.getElementById('tg-status-text');
+                                const uname = document.getElementById('tg-username');
+                                if (data.running) {
+                                        dot.style.background = '#00d4ff';
+                                        txt.textContent = 'Ativo';
+                                        uname.textContent = data.username ? '@' + data.username : '';
+                                } else {
+                                        dot.style.background = '#666';
+                                        txt.textContent = 'Inativo';
+                                        uname.textContent = '';
+                                }
+                        } catch(e) {}
+                }
+
+                document.getElementById('tg-save-btn').addEventListener('click', async () => {
+                        const token = document.getElementById('tg-token-input').value.trim();
+                        const usersRaw = document.getElementById('tg-allowed-users').value.trim();
+                        const allowed_users = usersRaw ? usersRaw.split(',').map(s => parseInt(s.trim())).filter(n => !isNaN(n)) : [];
+                        const body = { allowed_users };
+                        if (token) body.token = token;
+                        await fetch('/telegram/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+                        document.getElementById('tg-token-input').value = '';
+                        loadTelegramConfig();
+                        alert('Config Telegram salva!');
+                });
+
+                document.getElementById('tg-start-btn').addEventListener('click', async () => {
+                        try {
+                                const res = await fetch('/telegram/start', { method: 'POST' });
+                                if (!res.ok) { const t = await res.text(); alert('Erro: ' + t); return; }
+                                const data = await res.json();
+                                alert('Bot iniciado: @' + data.username);
+                                loadTelegramStatus();
+                        } catch(e) { alert('Erro: ' + e.message); }
+                });
+
+                document.getElementById('tg-stop-btn').addEventListener('click', async () => {
+                        await fetch('/telegram/stop', { method: 'POST' });
+                        loadTelegramStatus();
+                });
+
                 // Inicialização
                 function escapeHtml(s) {
                         return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
                 }
                 loadServerConfig();
                 loadConversations();
+                loadWorkspaces();
+                if (currentWorkspaceId) {
+                        // restore selection after workspaces load
+                        setTimeout(() => {
+                                const sel = document.getElementById('workspace-select');
+                                if (currentWorkspaceId) sel.value = currentWorkspaceId;
+                        }, 500);
+                }
                 if (currentSessionId) loadConversation(currentSessionId);
                 startLogs();
                 startGwLogs();

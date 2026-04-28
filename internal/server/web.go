@@ -11,12 +11,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/eva/agent/internal/agent"
+	"github.com/eva/agent/internal/telegram"
 )
+
+var tgBot *telegram.Bot
 
 var sessions = make(map[string]*agent.Agent)
 var sessionMutex sync.Mutex
@@ -326,6 +330,10 @@ func runWeb(port string, lan bool, webFS embed.FS) error {
 		w.Write(data)
 	})
 
+	registerWorkspaceHandlers()
+	registerTelegramHandlers()
+	registerFileTransferHandlers()
+
 	http.HandleFunc("/files/", func(w http.ResponseWriter, r *http.Request) {
 		home, _ := os.UserHomeDir()
 		allowedDirs := []string{home, "."}
@@ -435,6 +443,19 @@ func runWeb(port string, lan bool, webFS embed.FS) error {
 		agCfg.PermExec = permExec
 		agCfg.PermRoot = permRoot
 
+		// Apply workspace context if provided
+		if wsID := r.FormValue("workspace_id"); wsID != "" {
+			if ws, err := loadWorkspace(wsID); err == nil {
+				if ws.Path != "" {
+					agCfg.WorkspacePath = ws.Path
+				}
+				home, _ := os.UserHomeDir()
+				if mem, err := os.ReadFile(filepath.Join(home, ".eva", "workspaces", wsID, "memory.md")); err == nil {
+					agCfg.WorkspaceMemory = string(mem)
+				}
+			}
+		}
+
 		sessionMutex.Lock()
 		ag := agent.New(agCfg)
 		home, _ := os.UserHomeDir()
@@ -480,4 +501,242 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// ─── File Transfer ────────────────────────────────────────────────────────────
+
+const maxUploadSize = 50 << 20 // 50 MB
+
+func registerFileTransferHandlers() {
+	home, _ := os.UserHomeDir()
+	uploadsDir := filepath.Join(home, ".eva", "uploads")
+	os.MkdirAll(uploadsDir, 0755)
+
+	// POST /upload — multipart file upload
+	http.HandleFunc("/upload", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" {
+			http.Error(w, "method not allowed", 405)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxUploadSize)
+		if err := r.ParseMultipartForm(maxUploadSize); err != nil {
+			http.Error(w, "file too large (max 50MB)", 400)
+			return
+		}
+
+		destDir := r.FormValue("path")
+		if destDir == "" {
+			destDir = uploadsDir
+		}
+		absDir, err := filepath.Abs(destDir)
+		if err != nil {
+			http.Error(w, "invalid path", 400)
+			return
+		}
+		allowedDirs := []string{home, "."}
+		if !isAllowedPath(absDir, allowedDirs) {
+			http.Error(w, "access denied", 403)
+			return
+		}
+		os.MkdirAll(absDir, 0755)
+
+		file, header, err := r.FormFile("file")
+		if err != nil {
+			http.Error(w, "missing file field", 400)
+			return
+		}
+		defer file.Close()
+
+		// Sanitize filename
+		filename := filepath.Base(header.Filename)
+		if filename == "" || filename == "." {
+			http.Error(w, "invalid filename", 400)
+			return
+		}
+		destPath := filepath.Join(absDir, filename)
+
+		out, err := os.Create(destPath)
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		defer out.Close()
+		io.Copy(out, file)
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"path": destPath, "name": filename})
+	})
+
+	// GET /download?path=... — stream file download
+	http.HandleFunc("/download", func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Query().Get("path")
+		if path == "" {
+			http.Error(w, "missing path", 400)
+			return
+		}
+		absPath, err := filepath.Abs(path)
+		if err != nil {
+			http.Error(w, "invalid path", 400)
+			return
+		}
+		allowedDirs := []string{home, "."}
+		if !isAllowedPath(absPath, allowedDirs) {
+			http.Error(w, "access denied", 403)
+			return
+		}
+		filename := filepath.Base(absPath)
+		w.Header().Set("Content-Disposition", "attachment; filename=\""+filename+"\"")
+		w.Header().Set("Content-Type", "application/octet-stream")
+		http.ServeFile(w, r, absPath)
+	})
+}
+
+// ─── Telegram ─────────────────────────────────────────────────────────────────
+
+type telegramConfig struct {
+	Token        string  `json:"token"`
+	AllowedUsers []int64 `json:"allowed_users"`
+}
+
+func telegramConfigPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".eva", "telegram.json")
+}
+
+func loadTelegramConfig() telegramConfig {
+	var cfg telegramConfig
+	data, err := os.ReadFile(telegramConfigPath())
+	if err == nil {
+		json.Unmarshal(data, &cfg)
+	}
+	return cfg
+}
+
+func saveTelegramConfig(cfg telegramConfig) error {
+	data, _ := json.MarshalIndent(cfg, "", "  ")
+	home, _ := os.UserHomeDir()
+	os.MkdirAll(filepath.Join(home, ".eva"), 0755)
+	return os.WriteFile(telegramConfigPath(), data, 0600)
+}
+
+func registerTelegramHandlers() {
+	// GET /telegram/config — return masked token + allowed users
+	// POST /telegram/config — save token + allowed users
+	http.HandleFunc("/telegram/config", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == "POST" {
+			var body struct {
+				Token        string  `json:"token"`
+				AllowedUsers []int64 `json:"allowed_users"`
+			}
+			json.NewDecoder(r.Body).Decode(&body)
+			cfg := loadTelegramConfig()
+			if body.Token != "" {
+				cfg.Token = body.Token
+			}
+			if body.AllowedUsers != nil {
+				cfg.AllowedUsers = body.AllowedUsers
+			}
+			if err := saveTelegramConfig(cfg); err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{
+				"ok":            true,
+				"token_masked":  telegram.MaskToken(cfg.Token),
+				"allowed_users": cfg.AllowedUsers,
+			})
+			return
+		}
+		cfg := loadTelegramConfig()
+		json.NewEncoder(w).Encode(map[string]any{
+			"token_masked":  telegram.MaskToken(cfg.Token),
+			"has_token":     cfg.Token != "",
+			"allowed_users": cfg.AllowedUsers,
+		})
+	})
+
+	// GET /telegram/status
+	http.HandleFunc("/telegram/status", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		running := tgBot != nil && tgBot.IsRunning()
+		username := ""
+		if tgBot != nil {
+			username = tgBot.Username()
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"running":  running,
+			"username": username,
+		})
+	})
+
+	// POST /telegram/start
+	http.HandleFunc("/telegram/start", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != "POST" {
+			http.Error(w, "method not allowed", 405)
+			return
+		}
+		cfg := loadTelegramConfig()
+		if cfg.Token == "" {
+			http.Error(w, "token not configured", 400)
+			return
+		}
+
+		agentFn := func(chatID int64, sessionID string, text string) string {
+			agCfg := agent.Config{Yes: true, PermInternet: true}
+			sessionMutex.Lock()
+			ag, ok := sessions[sessionID]
+			if !ok {
+				ag = agent.New(agCfg)
+				sessions[sessionID] = ag
+			}
+			sessionMutex.Unlock()
+			if err := ag.Execute(text, false); err != nil {
+				return err.Error()
+			}
+			return ag.GetOutput()
+		}
+
+		handler := telegram.NewCommandHandler(nil, cfg.AllowedUsers, agentFn, nil)
+		bot := telegram.New(cfg.Token, handler.Handle)
+
+		uname, err := bot.TestConnection()
+		if err != nil {
+			http.Error(w, "bot connection failed: "+err.Error(), 400)
+			return
+		}
+		if tgBot != nil && tgBot.IsRunning() {
+			tgBot.Stop()
+		}
+		tgBot = bot
+		bot.Start()
+		json.NewEncoder(w).Encode(map[string]any{"ok": true, "username": uname})
+	})
+
+	// POST /telegram/stop
+	http.HandleFunc("/telegram/stop", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != "POST" {
+			http.Error(w, "method not allowed", 405)
+			return
+		}
+		if tgBot != nil {
+			tgBot.Stop()
+		}
+		json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	})
+}
+
+// ─── Allowed users parsing helper ────────────────────────────────────────────
+
+func parseAllowedUsers(s string) []int64 {
+	var out []int64
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if n, err := strconv.ParseInt(part, 10, 64); err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
 }

@@ -81,20 +81,22 @@ func loadEnv() {
 const GatewayURL = "http://localhost:1313/v1/chat/completions"
 
 type Config struct {
-	Model       string
-	Gateway    string
-	FirecrawlKey string
-	Session    bool
-	SessionPath string
-	Yes        bool
-	Interactive bool
-	PermInternet bool
-	PermRead   bool
-	PermWrite  bool
-	PermDelete bool
-	PermExec   bool
-	PermRoot   bool
-	Verbose    bool
+	Model           string
+	Gateway         string
+	FirecrawlKey    string
+	Session         bool
+	SessionPath     string
+	Yes             bool
+	Interactive     bool
+	PermInternet    bool
+	PermRead        bool
+	PermWrite       bool
+	PermDelete      bool
+	PermExec        bool
+	PermRoot        bool
+	Verbose         bool
+	WorkspacePath   string // override pwd in system prompt
+	WorkspaceMemory string // prepended to system prompt
 }
 
 type Message struct {
@@ -146,7 +148,7 @@ func (a *Agent) SystemPromptBytes() int {
 	if shell == "" {
 		shell = "/bin/bash"
 	}
-	return len(buildSystemPrompt(pwd, usr.Username, shell))
+	return len(buildSystemPrompt(pwd, usr.Username, shell, a.cfg.WorkspaceMemory))
 }
 
 func (a *Agent) GetMessages() []Message {
@@ -221,8 +223,8 @@ func (a *Agent) messagesForRequest() []map[string]any {
 	return result
 }
 
-func buildSystemPrompt(pwd, username, shell string) string {
-	return fmt.Sprintf(`You are EVA, an AI assistant. Current directory: %s. User: %s. Shell: %s.
+func buildSystemPrompt(pwd, username, shell, memory string) string {
+	base := fmt.Sprintf(`You are EVA, an AI assistant. Current directory: %s. User: %s. Shell: %s.
 
 Use tools when needed. After getting tool results, give the user a clear final answer in the SAME LANGUAGE as their question.
 
@@ -236,6 +238,10 @@ File editing workflow: ALWAYS read_file first to get exact content, then use edi
 - read_file: {"type":"read_file","path":"file.txt"}
 - edit_file: {"type":"edit_file","path":"file.txt","old":"exact 1-3 lines to replace","new":"replacement"}
 - create_file: {"type":"create_file","path":"file.txt","content":"..."}`, pwd, username, shell)
+	if memory != "" {
+		base += "\n\n## Workspace Memory\n" + memory
+	}
+	return base
 }
 
 var tools = []map[string]any{
@@ -325,7 +331,7 @@ func (a *Agent) Terminal() error {
 		shell = "/bin/bash"
 	}
 
-	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell)
+	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell, "")
 
 	fmt.Println("\033[36mEVA Terminal Mode\033[0m")
 	fmt.Println("Type \033[33m/exit\033[0m or \033[33mCtrl+D\033[0m to quit")
@@ -366,7 +372,7 @@ func (a *Agent) Interactive() error {
 		shell = "/bin/bash"
 	}
 
-	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell)
+	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell, "")
 
 	var prompt func(string) string
 
@@ -466,13 +472,16 @@ func (a *Agent) runAgentLoop(systemPrompt string, autoConfirm bool) error {
 
 func (a *Agent) Execute(task string, interactive bool) error {
 	a.output.Reset()
-	pwd, _ := os.Getwd()
+	pwd := a.cfg.WorkspacePath
+	if pwd == "" {
+		pwd, _ = os.Getwd()
+	}
 	usr, _ := user.Current()
 	shell := os.Getenv("SHELL")
 	if shell == "" {
 		shell = "/bin/bash"
 	}
-	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell)
+	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell, a.cfg.WorkspaceMemory)
 	logEva("USER", "%s", task)
 	a.messages = append(a.messages, Message{Role: "user", Content: task})
 	return a.runAgentLoop(systemPrompt, a.cfg.Yes)
