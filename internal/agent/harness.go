@@ -21,6 +21,12 @@ func re(pattern string) *regexp2.Regexp {
 
 // commandHarness contains all blocked patterns for shell commands.
 var commandHarness = []blockedPattern{
+	// ── Auto-spawn de EVA ────────────────────────────────────────────────────
+	{
+		re(`(^|[|;&\s])(\.?/|~/bin/)?eva(\s|$)`),
+		"iniciar/reiniciar o próprio processo EVA é bloqueado — use o terminal do sistema manualmente",
+	},
+
 	// ── Self-modification: HTTP calls to Eva's own config endpoints ──────────
 	{
 		re(`(curl|wget|https?)\s[^|;]*localhost:11313/(config(/save)?|telegram/(config|start|stop))`),

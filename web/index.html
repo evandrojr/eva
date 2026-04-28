@@ -2,6 +2,7 @@
 <html>
 <head>
         <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
         <title>EVA</title>
         <link rel="icon" type="image/svg+xml" href="/favicon.svg">
         <link rel="stylesheet" href="/xterm.css">
@@ -17,9 +18,13 @@
         <style>
                 * { box-sizing: border-box; margin:0; padding:0; }
                 body { font-family: system-ui; background: #0f0f1a; color: #eee; min-height: 100vh; display: flex; }
-                
-                /* Menu Lateral */
-                .sidebar { width: 260px; background: #1a1a2e; border-right: 1px solid #2a2a4e; padding: 20px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
+
+                /* ── Hamburger ────────────────────────────────────────────── */
+                .hamburger { display: none; position: fixed; top: 12px; left: 12px; z-index: 1100; background: #1a1a2e; border: 1px solid #2a2a4e; border-radius: 8px; padding: 8px 10px; cursor: pointer; font-size: 20px; line-height: 1; }
+                .sidebar-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 1000; }
+
+                /* ── Menu Lateral ─────────────────────────────────────────── */
+                .sidebar { width: 260px; min-width: 260px; background: #1a1a2e; border-right: 1px solid #2a2a4e; padding: 20px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; transition: left 0.3s; }
                 .sidebar h2 { color: #00d4ff; font-size: 20px; margin-bottom: 8px; }
                 .sidebar button { padding: 10px 16px; background: #2a2a4e; border: 1px solid #3a3a5e; color: #eee; border-radius: 8px; cursor: pointer; font-size: 14px; transition: all 0.2s; text-align: left; }
                 .sidebar button:hover { border-color: #00d4ff; background: #2a2a4e; }
@@ -33,34 +38,34 @@
                 .conv-delete:hover { color: #ff4444; }
                 .conv-time { font-size: 11px; color: #888; margin-bottom: 3px; }
                 .conv-title { font-size: 13px; color: #ccc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-                
-                /* Conteúdo Principal */
-                .main { flex: 1; padding: 20px; overflow-y: auto; }
+
+                /* ── Conteúdo Principal ───────────────────────────────────── */
+                .main { flex: 1; padding: 20px; overflow-y: auto; min-width: 0; }
                 .container { max-width: 1000px; margin: 0 auto; }
                 h1 { color: #00d4ff; margin-bottom: 20px; font-size: 28px; }
-                
-                .tabs { display: flex; gap: 8px; margin-bottom: 20px; }
-                .tab { padding: 10px 24px; background: #1a1a2e; border: 1px solid #2a2a4e; color: #888; cursor: pointer; border-radius: 8px; font-size: 14px; transition: all 0.2s; }
+
+                .tabs { display: flex; gap: 8px; margin-bottom: 20px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+                .tabs::-webkit-scrollbar { display: none; }
+                .tab { padding: 10px 20px; background: #1a1a2e; border: 1px solid #2a2a4e; color: #888; cursor: pointer; border-radius: 8px; font-size: 14px; transition: all 0.2s; white-space: nowrap; flex-shrink: 0; }
                 .tab:hover { border-color: #00d4ff; color: #fff; }
                 .tab.active { background: #00d4ff; color: #0f0f1a; border-color: #00d4ff; }
-                
+
                 .cmd { width: 100%; padding: 14px 16px; border-radius: 8px; border: 1px solid #2a2a4e; margin-bottom: 12px; font-size: 15px; outline: none; transition: border-color 0.2s; background: #1a1a2e; color: #eee; }
                 .cmd:focus { border-color: #00d4ff; }
-                .cmd-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-                .cmd-row input[name="command"] { flex: 1; margin-bottom: 0; }
+                .cmd-row { display: flex; gap: 8px; align-items: center; }
+                .cmd-row input[name="command"] { flex: 1; margin-bottom: 0; min-width: 0; }
                 .cmd-row label { display: flex; align-items: center; gap: 6px; font-size: 14px; color: #888; cursor: pointer; }
-                button { padding: 12px 28px; border-radius: 8px; border: none; background: #00d4ff; color: #0f0f1a; cursor: pointer; font-weight: 600; font-size: 14px; transition: all 0.2s; }
+                button { padding: 12px 24px; border-radius: 8px; border: none; background: #00d4ff; color: #0f0f1a; cursor: pointer; font-weight: 600; font-size: 14px; transition: all 0.2s; }
                 button:hover { background: #00b8e6; transform: translateY(-1px); }
                 button:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
-                
-                #ai-messages { background: #1a1a2e; padding: 16px; border-radius: 8px; margin-bottom: 16px; min-height: 400px; max-height: 700px; overflow-y: scroll; border: 1px solid #2a2a4e; display: flex; flex-direction: column; gap: 12px; }
+
+                #ai-messages { background: #1a1a2e; padding: 16px; border-radius: 8px; margin-bottom: 12px; min-height: 200px; max-height: calc(100dvh - 320px); overflow-y: scroll; border: 1px solid #2a2a4e; display: flex; flex-direction: column; gap: 12px; }
                 .msg-row { display: flex; gap: 10px; align-items: flex-start; }
                 .msg-row.user { flex-direction: row-reverse; }
                 .msg-avatar { font-size: 22px; flex-shrink: 0; margin-top: 2px; }
                 .msg-bubble { max-width: 85%; padding: 10px 14px; border-radius: 12px; line-height: 1.6; font-size: 14px; }
                 .msg-row.user .msg-bubble { background: #00d4ff22; border: 1px solid #00d4ff44; color: #e0f7ff; font-family: system-ui; }
                 .msg-row.assistant .msg-bubble { background: #1e2a1e; border: 1px solid #2a4a2a; color: #c8e6c9; font-family: system-ui; }
-                /* Markdown styles inside bubbles */
                 .msg-bubble p { margin-bottom: 8px; }
                 .msg-bubble p:last-child { margin-bottom: 0; }
                 .msg-bubble code { background: #0f0f1a; padding: 2px 5px; border-radius: 4px; font-family: monospace; font-size: 12px; color: #00d4ff; }
@@ -74,9 +79,14 @@
                 .msg-bubble table { border-collapse: collapse; width: 100%; margin: 8px 0; }
                 .msg-bubble th, .msg-bubble td { border: 1px solid #3a3a5e; padding: 6px 10px; font-size: 13px; }
                 .msg-bubble th { background: #0f0f1a; color: #00d4ff; }
-                
+                .typing-indicator { display: flex; align-items: center; gap: 5px; padding: 14px !important; }
+                .typing-indicator span { width: 8px; height: 8px; background: #4caf50; border-radius: 50%; animation: typing-bounce 1.2s infinite; }
+                .typing-indicator span:nth-child(2) { animation-delay: 0.2s; }
+                .typing-indicator span:nth-child(3) { animation-delay: 0.4s; }
+                @keyframes typing-bounce { 0%, 60%, 100% { transform: translateY(0); opacity: 0.4; } 30% { transform: translateY(-6px); opacity: 1; } }
+
                 .log-section { background: #1a1a2e; border: 1px solid #2a2a4e; border-radius: 8px; padding: 16px; margin-top: 20px; }
-                .log-header { display: flex; align-items: center; gap: 24px; margin-bottom: 12px; flex-wrap: wrap; }
+                .log-header { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; flex-wrap: wrap; }
                 .log-header span { font-size: 13px; color: #888; }
                 .switch { position: relative; display: inline-block; width: 36px; height: 18px; }
                 .switch input { opacity: 0; width: 0; height: 0; }
@@ -86,14 +96,14 @@
                 input:checked + .slider:before { transform: translateX(18px); }
                 .hidden { display: none; }
                 .log-box { background: #0f0f1a; padding: 12px; border-radius: 6px; font-family: monospace; font-size: 12px; color: #fff; min-height: 100px; max-height: 200px; overflow-y: auto; border: 1px solid #2a2a4e; white-space: pre-wrap; }
-                
-                .files { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; margin-top: 12px; }
-                .file { background: #1a1a2e; padding: 10px 14px; border-radius: 6px; cursor: pointer; border: 1px solid #2a2a4e; transition: all 0.2s; font-size: 14px; }
+
+                .files { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; margin-top: 12px; }
+                .file { background: #1a1a2e; padding: 10px 14px; border-radius: 6px; cursor: pointer; border: 1px solid #2a2a4e; transition: all 0.2s; font-size: 14px; word-break: break-all; }
                 .file:hover { border-color: #00d4ff; }
                 .file.dir { color: #00d4ff; }
-                #path { font-size: 14px; color: #888; margin: 12px 0; }
+                #path { font-size: 14px; color: #888; margin: 12px 0; word-break: break-all; }
                 #editor { display: none; font-family: monospace; width: 100%; background: #1a1a2e; color: #fff; border: 1px solid #2a2a4e; border-radius: 8px; padding: 16px; margin-top: 12px; font-size: 13px; }
-                
+
                 .settings-section { background: #1a1a2e; border: 1px solid #2a2a4e; border-radius: 8px; padding: 20px; margin-bottom: 16px; }
                 .settings-section h3 { font-size: 14px; color: #00d4ff; margin-bottom: 12px; text-transform: uppercase; letter-spacing: 1px; }
                 .settings-section input[type="text"] { width: 100%; padding: 10px 14px; border-radius: 6px; border: 1px solid #2a2a4e; margin-bottom: 10px; font-size: 14px; outline: none; background: #0f0f1a; color: #eee; }
@@ -105,17 +115,64 @@
                 #save-btn { background: #2a2a4e; color: #fff; margin-top: 12px; }
                 #save-btn:hover { background: #3a3a5e; }
                 input[type="checkbox"] { accent-color: #00d4ff; width: 16px; height: 16px; }
-                
-                .context-info { font-size: 12px; color: #888; margin-bottom: 12px; }
-                .ctx-meter { width: 100%; height: 6px; background: #2a2a4e; border-radius: 4px; overflow: hidden; margin-top: 4px; }
+
+                .context-info { font-size: 12px; color: #888; margin-bottom: 6px; }
+                .ctx-meter { width: 100%; height: 6px; background: #2a2a4e; border-radius: 4px; overflow: hidden; margin-bottom: 10px; }
                 .ctx-bar { height: 100%; border-radius: 4px; transition: width 0.4s, background 0.4s; }
-                #mic-btn { padding: 12px 16px; background: #2a2a4e; border: 1px solid #3a3a5e; font-size: 18px; transition: all 0.2s; }
+                #mic-btn { padding: 12px 14px; background: #2a2a4e; border: 1px solid #3a3a5e; font-size: 18px; flex-shrink: 0; transition: all 0.2s; }
                 #mic-btn:hover { border-color: #00d4ff; background: #2a2a4e; transform: none; }
                 #mic-btn.listening { background: #ff4444; border-color: #ff4444; animation: pulse 1s infinite; }
                 @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.6; } }
+
+                /* ── Responsivo Mobile ────────────────────────────────────── */
+                @media (max-width: 768px) {
+                        .hamburger { display: flex; }
+                        .sidebar-overlay.show { display: block; }
+
+                        .sidebar {
+                                position: fixed; left: -280px; top: 0; height: 100vh; z-index: 1050;
+                                width: 260px; min-width: 260px; padding: 16px;
+                        }
+                        .sidebar.open { left: 0; }
+
+                        .main { padding: 12px; padding-top: 56px; }
+                        h1 { font-size: 20px; margin-bottom: 14px; }
+
+                        .tabs { gap: 6px; margin-bottom: 14px; }
+                        .tab { padding: 8px 12px; font-size: 13px; }
+
+                        #ai-messages {
+                                max-height: calc(100dvh - 280px);
+                                min-height: 180px;
+                                padding: 12px;
+                        }
+                        .msg-bubble { max-width: 92%; font-size: 14px; }
+
+                        .cmd-row { gap: 6px; }
+                        button { padding: 12px 16px; font-size: 14px; }
+                        .cmd-row button[type="submit"] { padding: 12px 16px; white-space: nowrap; }
+
+                        /* Workspace form: empilha inputs */
+                        #workspace-tab .settings-section > div:first-of-type { flex-direction: column !important; }
+                        #workspace-tab .settings-section > div:first-of-type input { flex: unset !important; }
+
+                        /* Workspace file buttons wrap */
+                        .ws-file-btns { flex-wrap: wrap !important; }
+
+                        /* Settings telegram buttons */
+                        .tg-btns { flex-wrap: wrap !important; }
+
+                        .files { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+
+                        .log-box { max-height: 140px; }
+                }
         </style>
 </head>
 <body>
+        <!-- Hamburger (mobile) -->
+        <button class="hamburger" id="hamburger-btn" aria-label="Menu">☰</button>
+        <div class="sidebar-overlay" id="sidebar-overlay"></div>
+
         <!-- Menu Lateral -->
         <div class="sidebar">
                 <h2>EVA 👩‍🦰</h2>
@@ -203,7 +260,7 @@
                                                         <input type="checkbox" id="ws-allow-outside" style="accent-color:#00d4ff;width:15px;height:15px;">
                                                         <span>Permitir acesso a arquivos fora desta área de trabalho</span>
                                                 </label>
-                                                <div style="display:flex;gap:8px;margin-bottom:8px;">
+                                                <div style="display:flex;gap:8px;margin-bottom:8px;" class="ws-file-btns">
                                                         <button class="ws-file-btn" data-file="memory.md" style="background:#2a2a4e;color:#eee;padding:8px 14px;font-size:13px;">📝 Memória</button>
                                                         <button class="ws-file-btn" data-file="kanban.md" style="background:#2a2a4e;color:#eee;padding:8px 14px;font-size:13px;">📋 Kanban</button>
                                                         <button class="ws-file-btn" data-file="requirements.md" style="background:#2a2a4e;color:#eee;padding:8px 14px;font-size:13px;">📌 Requisitos</button>
@@ -265,7 +322,7 @@
                                         <input type="password" id="tg-token-input" placeholder="Token do bot (não preenchido = manter atual)" style="width:100%;padding:10px 14px;border-radius:6px;border:1px solid #2a2a4e;margin-bottom:4px;font-size:14px;background:#0f0f1a;color:#eee;">
                                         <div id="tg-token-masked" style="font-size:12px;color:#888;margin-bottom:8px;font-family:monospace;"></div>
                                         <input type="text" id="tg-allowed-users" placeholder="IDs Telegram permitidos (separados por vírgula)" style="width:100%;padding:10px 14px;border-radius:6px;border:1px solid #2a2a4e;margin-bottom:10px;font-size:14px;background:#0f0f1a;color:#eee;">
-                                        <div style="display:flex;gap:8px;">
+                                        <div style="display:flex;gap:8px;" class="tg-btns">
                                                 <button id="tg-save-btn" style="background:#2a2a4e;color:#eee;">Salvar Config</button>
                                                 <button id="tg-start-btn">▶ Iniciar Bot</button>
                                                 <button id="tg-stop-btn" style="background:#442233;color:#eee;">⏹ Parar Bot</button>
@@ -277,6 +334,14 @@
         
         <script>
                 let currentPath = '.';
+                // ── Hamburger menu ─────────────────────────────────────────
+                const hamburgerBtn = document.getElementById('hamburger-btn');
+                const sidebarEl = document.querySelector('.sidebar');
+                const overlayEl = document.getElementById('sidebar-overlay');
+                function openSidebar() { sidebarEl.classList.add('open'); overlayEl.classList.add('show'); }
+                function closeSidebar() { sidebarEl.classList.remove('open'); overlayEl.classList.remove('show'); }
+                hamburgerBtn.addEventListener('click', () => sidebarEl.classList.contains('open') ? closeSidebar() : openSidebar());
+                overlayEl.addEventListener('click', closeSidebar);
                 let currentFile = '';
                 let logSource = null;
                 let gwLogSource = null;
@@ -317,7 +382,7 @@
                                         };
                                         d.innerHTML = '<div class="conv-time">' + c.time + '</div><div class="conv-title">' + (c.title || c.id.substring(0, 16) + '...') + '</div>';
                                         d.appendChild(delBtn);
-                                        d.onclick = () => loadConversation(c.id);
+                                        d.onclick = () => { loadConversation(c.id); closeSidebar(); };
                                         list.appendChild(d);
                                 });
                         } catch(e) {}
@@ -358,6 +423,7 @@
                         document.getElementById('ai-messages').innerHTML = '';
                         updateContextInfo([]);
                         loadConversations();
+                        closeSidebar();
                 });
                 
                 // Atualiza info de contexto
@@ -381,7 +447,7 @@
                         const pct = Math.min(100, Math.round(usedTokens / maxTok * 100));
                         const barColor = pct < 60 ? '#00d4ff' : pct < 80 ? '#ffaa00' : '#ff4444';
                         document.getElementById('context-info').textContent =
-                                `Contexto: ~${formatTokens(usedTokens)} / ${formatTokens(maxTok)} tokens (${pct}%) — ${msgs.length} msgs  |  /compact para compactar`;
+                                `Contexto: ~${formatTokens(usedTokens)} / ${formatTokens(maxTok)} tokens (${pct}%) — ${msgs.length} msgs  |  /compact · /workspace`;
                         const bar = document.getElementById('ctx-bar');
                         bar.style.width = pct + '%';
                         bar.style.background = barColor;
@@ -474,6 +540,65 @@
                         const inputEl = e.target.querySelector('input[name="command"]');
                         const input = inputEl.value.trim();
 
+                        // ── /workspace command ────────────────────────────────
+                        if (input === '/workspace' || input.startsWith('/workspace ')) {
+                                inputEl.value = '';
+                                const parts = input.trim().split(/\s+/);
+                                const sub = parts[1] || '';
+                                const aiMsgs = document.getElementById('ai-messages');
+
+                                function wsSystemMsg(html) {
+                                        const row = document.createElement('div');
+                                        row.className = 'msg-row assistant';
+                                        row.innerHTML = '<span class="msg-avatar">👩‍🦰</span><div class="msg-bubble">' + html + '</div>';
+                                        aiMsgs.appendChild(row);
+                                        aiMsgs.scrollTop = aiMsgs.scrollHeight;
+                                }
+
+                                const wsRes = await fetch('/workspaces');
+                                const wsList = await wsRes.json();
+
+                                if (sub === '' || sub === 'list') {
+                                        if (!wsList.length) {
+                                                wsSystemMsg('Nenhuma área de trabalho cadastrada. Crie uma na aba <b>Área de trabalho</b>.');
+                                                return;
+                                        }
+                                        let html = '<b>📂 Áreas de trabalho</b><br><br>';
+                                        html += '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+                                        html += '<tr><th style="text-align:left;padding:4px 8px;border-bottom:1px solid #3a3a5e;color:#00d4ff;">Nome</th>'
+                                              + '<th style="text-align:left;padding:4px 8px;border-bottom:1px solid #3a3a5e;color:#00d4ff;">Diretório</th>'
+                                              + '<th style="text-align:left;padding:4px 8px;border-bottom:1px solid #3a3a5e;color:#00d4ff;">Ativa</th></tr>';
+                                        for (const ws of wsList) {
+                                                const active = ws.id === currentWorkspaceId;
+                                                html += `<tr style="${active ? 'background:#1a3a1a;' : ''}">
+                                                        <td style="padding:4px 8px;border-bottom:1px solid #2a2a4e;">${escapeHtml(ws.name)}</td>
+                                                        <td style="padding:4px 8px;border-bottom:1px solid #2a2a4e;font-family:monospace;font-size:12px;color:#a8d4a8;">${escapeHtml(ws.path || '—')}</td>
+                                                        <td style="padding:4px 8px;border-bottom:1px solid #2a2a4e;">${active ? '✅' : ''}</td>
+                                                </tr>`;
+                                        }
+                                        html += '</table>';
+                                        html += '<br><small style="color:#888;">Use <code>/workspace set &lt;nome&gt;</code> para ativar uma área de trabalho.</small>';
+                                        wsSystemMsg(html);
+                                } else if (sub === 'set') {
+                                        const name = parts.slice(2).join(' ').trim();
+                                        if (!name) { wsSystemMsg('Uso: <code>/workspace set &lt;nome&gt;</code>'); return; }
+                                        const found = wsList.find(w => w.name.toLowerCase() === name.toLowerCase());
+                                        if (!found) {
+                                                wsSystemMsg(`Área de trabalho <b>${escapeHtml(name)}</b> não encontrada.<br>Use <code>/workspace</code> para listar as disponíveis.`);
+                                                return;
+                                        }
+                                        currentWorkspaceId = found.id;
+                                        localStorage.setItem('eva_current_workspace', currentWorkspaceId);
+                                        // sync select element
+                                        const sel = document.getElementById('workspace-select');
+                                        if (sel) sel.value = currentWorkspaceId;
+                                        wsSystemMsg(`✅ Área de trabalho <b>${escapeHtml(found.name)}</b> ativada.<br><small style="color:#888;font-family:monospace;">${escapeHtml(found.path || '')}</small>`);
+                                } else {
+                                        wsSystemMsg('Comandos disponíveis:<br><code>/workspace</code> — listar áreas de trabalho<br><code>/workspace set &lt;nome&gt;</code> — ativar uma área de trabalho');
+                                }
+                                return;
+                        }
+
                         // ── /compact command ──────────────────────────────────
                         if (input === '/compact') {
                                 inputEl.value = '';
@@ -517,6 +642,21 @@
                                 formData.append('perm_'+k, localStorage.getItem('eva_perm_'+k) || 'false');
                         });
 
+                        // Mostra msg do usuário imediatamente
+                        const aiMsgs = document.getElementById('ai-messages');
+                        const userRow = document.createElement('div');
+                        userRow.className = 'msg-row user';
+                        userRow.innerHTML = '<span class="msg-avatar">🧑</span><div class="msg-bubble">' + escapeHtml(input) + '</div>';
+                        aiMsgs.appendChild(userRow);
+
+                        // Indicador de digitando
+                        const typingRow = document.createElement('div');
+                        typingRow.className = 'msg-row assistant';
+                        typingRow.innerHTML = '<span class="msg-avatar">👩‍🦰</span><div class="msg-bubble typing-indicator"><span></span><span></span><span></span></div>';
+                        aiMsgs.appendChild(typingRow);
+                        aiMsgs.scrollTop = aiMsgs.scrollHeight;
+
+                        inputEl.value = '';
                         btn.disabled = true;
                         btn.textContent = 'Executando...';
                         try {
@@ -524,13 +664,8 @@
                                 const data = await res.json();
                                 currentSessionId = data.session_id || currentSessionId;
                                 localStorage.setItem('eva_current_session', currentSessionId);
-                                
-                                const aiMsgs = document.getElementById('ai-messages');
-                                const userRow = document.createElement('div');
-                                userRow.className = 'msg-row user';
-                                userRow.innerHTML = '<span class="msg-avatar">🧑</span><div class="msg-bubble">' + escapeHtml(input) + '</div>';
-                                aiMsgs.appendChild(userRow);
 
+                                typingRow.remove();
                                 const clean = data.output.replace(/\x1b\[[0-9;]*m/g, '');
                                 const botRow = document.createElement('div');
                                 botRow.className = 'msg-row assistant';
@@ -538,10 +673,16 @@
                                 aiMsgs.appendChild(botRow);
                                 aiMsgs.scrollTop = aiMsgs.scrollHeight;
                                 speakText(clean);
-                                inputEl.value = '';
-                                
+
                                 updateContextInfo(data.messages || [{role:'user',content:input},{role:'assistant',content:data.output}], data.system_prompt_bytes, data.max_tokens);
                                 loadConversations();
+                        } catch(err) {
+                                typingRow.remove();
+                                const errRow = document.createElement('div');
+                                errRow.className = 'msg-row assistant';
+                                errRow.innerHTML = '<span class="msg-avatar">👩‍🦰</span><div class="msg-bubble" style="color:#ff6b6b;">Erro ao conectar com o servidor.</div>';
+                                aiMsgs.appendChild(errRow);
+                                aiMsgs.scrollTop = aiMsgs.scrollHeight;
                         } finally {
                                 btn.disabled = false;
                                 btn.textContent = 'Executar';
@@ -877,13 +1018,38 @@
                         const allowed_users = usersRaw ? usersRaw.split(',').map(s => parseInt(s.trim())).filter(n => !isNaN(n)) : [];
                         const body = { allowed_users };
                         if (token) body.token = token;
-                        await fetch('/telegram/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+                        const saveRes = await fetch('/telegram/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+                        if (!saveRes.ok) { alert('Erro ao salvar: ' + await saveRes.text()); return; }
                         document.getElementById('tg-token-input').value = '';
-                        loadTelegramConfig();
-                        alert('Config Telegram salva!');
+                        await loadTelegramConfig();
+
+                        // Se bot estava rodando, reinicia com novo token
+                        const statusRes = await fetch('/telegram/status');
+                        const statusData = await statusRes.json();
+                        if (statusData.running && token) {
+                                const startRes = await fetch('/telegram/start', { method: 'POST' });
+                                if (startRes.ok) {
+                                        const startData = await startRes.json();
+                                        await loadTelegramStatus();
+                                        alert('Config salva e bot reiniciado: @' + startData.username);
+                                } else {
+                                        alert('Config salva! Reinicie o bot manualmente.');
+                                }
+                        } else {
+                                alert('Config Telegram salva!');
+                        }
                 });
 
                 document.getElementById('tg-start-btn').addEventListener('click', async () => {
+                        // Se há token no campo, salva primeiro
+                        const token = document.getElementById('tg-token-input').value.trim();
+                        if (token) {
+                                const usersRaw = document.getElementById('tg-allowed-users').value.trim();
+                                const allowed_users = usersRaw ? usersRaw.split(',').map(s => parseInt(s.trim())).filter(n => !isNaN(n)) : [];
+                                const saveRes = await fetch('/telegram/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ token, allowed_users }) });
+                                if (!saveRes.ok) { alert('Erro ao salvar token: ' + await saveRes.text()); return; }
+                                document.getElementById('tg-token-input').value = '';
+                        }
                         try {
                                 const res = await fetch('/telegram/start', { method: 'POST' });
                                 if (!res.ok) { const t = await res.text(); alert('Erro: ' + t); return; }
