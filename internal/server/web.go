@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -501,7 +502,39 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		if err == nil && resp.StatusCode == 200 {
 			defer resp.Body.Close()
 			data, _ := io.ReadAll(resp.Body)
-			w.Write(data)
+
+			// Strip common anti-JSON prefixes like )]}',\n
+			data = bytes.TrimPrefix(data, []byte(")]}'\n"))
+			// If valid JSON, pass through
+			if json.Valid(data) {
+				w.Write(data)
+				return
+			}
+
+			// Try NDJSON: split lines and parse each line as JSON
+			lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
+			var arr []any
+			ok := true
+			for _, L := range lines {
+				L = bytes.TrimSpace(L)
+				if len(L) == 0 {
+					continue
+				}
+				var v any
+				if json.Unmarshal(L, &v) != nil {
+					ok = false
+					break
+				}
+				arr = append(arr, v)
+			}
+			if ok && len(arr) > 0 {
+				json.NewEncoder(w).Encode(map[string]any{"logs": arr, "source": "ndjson"})
+				return
+			}
+
+			// Not JSON — return raw text wrapped
+			text := string(data)
+			json.NewEncoder(w).Encode(map[string]any{"logs": []any{}, "raw_text": text, "source": "text"})
 			return
 		}
 		if resp != nil {
@@ -511,7 +544,10 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		// Fallback: read via journalctl when HTTP endpoint unavailable (service mode)
 		out, jErr := exec.Command("journalctl", "-u", "aigatiator", "-n", "200", "--no-pager", "--output=short-iso").Output()
 		if jErr != nil {
-			errMsg := err.Error()
+			errMsg := "http error"
+			if err != nil {
+				errMsg = err.Error()
+			}
 			if jErr != nil {
 				errMsg += "; journalctl: " + jErr.Error()
 			}
