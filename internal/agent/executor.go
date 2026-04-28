@@ -222,9 +222,9 @@ Available tools:
 - webfetch: Fetch a URL. Example: {"url": "https://..."}
 - execute: Run commands or manage files. Example: {"commands": [{"type": "bash", "command": "uname -a"}]}
 
-File editing workflow: ALWAYS read_file first to get exact content, then use edit_file with the EXACT old string from the file. Never guess the content.
+File editing workflow: ALWAYS read_file first to get exact content, then use edit_file with a SMALL EXACT snippet as 'old' (just the line or a few lines to change, not the whole file). Never guess the content. Never rewrite the whole file.
 - read_file: {"type":"read_file","path":"file.txt"}
-- edit_file: {"type":"edit_file","path":"file.txt","old":"exact old text","new":"new text"}
+- edit_file: {"type":"edit_file","path":"file.txt","old":"exact 1-3 lines to replace","new":"replacement"}
 - create_file: {"type":"create_file","path":"file.txt","content":"..."}`, pwd, username, shell)
 }
 
@@ -423,7 +423,7 @@ func (a *Agent) Interactive() error {
 }
 
 func (a *Agent) runAgentLoop(systemPrompt string, autoConfirm bool) error {
-	maxIterations := 10
+	maxIterations := 20
 	for i := 0; i < maxIterations; i++ {
 		msgs := []map[string]any{{"role": "system", "content": systemPrompt}}
 		msgs = append(msgs, a.messagesForRequest()...)
@@ -722,6 +722,31 @@ func (a *Agent) handleResponse(data []byte, interactive, autoConfirm bool) (bool
 				}
 				commands = append(commands, cmd)
 			}
+		} else if fnName != "execute" {
+			// Model called a file/bash command directly (e.g. read_file, edit_file)
+			cmd := Command{Type: fnName}
+			if v, ok := args["path"].(string); ok {
+				cmd.Path = v
+			}
+			if v, ok := args["content"].(string); ok {
+				cmd.Content = v
+			}
+			if v, ok := args["old"].(string); ok {
+				cmd.Old = v
+			}
+			if v, ok := args["new"].(string); ok {
+				cmd.New = v
+			}
+			if v, ok := args["command"].(string); ok {
+				cmd.Command = v
+			}
+			if v, ok := args["task"].(string); ok {
+				cmd.Task = v
+			}
+			if v, ok := args["status"].(string); ok {
+				cmd.Status = v
+			}
+			commands = append(commands, cmd)
 		}
 
 		var toolResult string
@@ -816,8 +841,15 @@ func (a *Agent) executeCommand(cmd Command, autoConfirm bool) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		a.writeOutput("\033[36m```\n# %s\n%s\n```\033[0m\n", absPath, string(data))
-		return fmt.Sprintf("File: %s\n%s", absPath, string(data)), nil
+		const maxFileRead = 6000
+		content := string(data)
+		suffix := ""
+		if len(content) > maxFileRead {
+			suffix = fmt.Sprintf("\n[... truncated: showing %d of %d chars. To edit, use edit_file with a small exact snippet as 'old', not the whole file ...]", maxFileRead, len(content))
+			content = content[:maxFileRead]
+		}
+		a.writeOutput("\033[36m```\n# %s\n%s%s\n```\033[0m\n", absPath, content, suffix)
+		return fmt.Sprintf("File: %s\n%s%s", absPath, content, suffix), nil
 	case "create_file":
 		if !a.cfg.PermWrite {
 			return "", fmt.Errorf("file write not allowed")
