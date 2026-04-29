@@ -894,6 +894,19 @@ button { padding: 12px 16px; font-size: 14px; }
                                 else alert('Erro ao salvar configurações');
                         });
                 });
+
+                // Don't send perms if not in localStorage (let server use saved config)
+                document.getElementById('cmd-form').addEventListener('submit', e => {
+                        const form = e.target;
+                        ['perm_internet','perm_read','perm_write','perm_delete','perm_exec','perm_root','perm_verbose'].forEach(k => {
+                                const key = k.replace('perm_', '');
+                                if (localStorage.getItem('eva_perm_'+key) === null) {
+                                        // Remove if exists from previous submits
+                                        const input = form.querySelector('input[name="'+k+'"]');
+                                        if (input) input.remove();
+                                }
+                        });
+                });
                 
                 // Voz
                 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;

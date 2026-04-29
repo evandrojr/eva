@@ -701,22 +701,59 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		}
 
 		cmd := r.FormValue("command")
-		model := r.FormValue("model")
-		gateway := r.FormValue("gateway")
-		firecrawl := r.FormValue("firecrawl")
-		permInternet := r.FormValue("perm_internet") == "true"
-		permRead := r.FormValue("perm_read") == "true"
-		permWrite := r.FormValue("perm_write") == "true"
-		permDelete := r.FormValue("perm_delete") == "true"
-		permExec := r.FormValue("perm_exec") == "true"
-		permRoot := r.FormValue("perm_root") == "true"
-		verbose := r.FormValue("verbose") == "true"
+
+		// Carrega configurações salvas do arquivo
+		savedCfg := map[string]any{}
+		home, _ := os.UserHomeDir()
+		if cfgData, err := os.ReadFile(filepath.Join(home, ".eva", "config.json")); err == nil {
+			json.Unmarshal(cfgData, &savedCfg)
+		}
+
+	// Usa valor do formulário se presente, senão usa arquivo salvo
+	getVal := func(key string) string {
+		if v := r.FormValue(key); v != "" {
+			return v
+		}
+		if v, ok := savedCfg[key].(string); ok {
+			return v
+		}
+		// Default values
+		if key == "gateway" {
+			return "http://localhost:1313/v1/chat/completions"
+		}
+		if key == "model" {
+			return "llama3"
+		}
+		return ""
+	}
+
+		getBool := func(key string) bool {
+			if r.FormValue("perm_"+key) == "true" {
+				return true
+			}
+			if v, ok := savedCfg["perm_"+key].(bool); ok {
+				return v
+			}
+			return false
+		}
+
+		model := getVal("model")
+		gateway := getVal("gateway")
+		firecrawl := getVal("firecrawl")
+		permInternet := getBool("internet")
+		permRead := getBool("read")
+		permWrite := getBool("write")
+		permDelete := getBool("delete")
+		permExec := getBool("exec")
+		permRoot := getBool("root")
+		verbose := getBool("verbose")
+		
 		sessionID := r.FormValue("session_id")
 		if sessionID == "" {
 			sessionID = fmt.Sprintf("%d", time.Now().UnixNano())
 		}
 
-		agCfg := agent.Config{Yes: true, PermInternet: true, Verbose: verbose}
+		agCfg := agent.Config{Yes: true, PermInternet: permInternet, Verbose: verbose}
 		if model != "" {
 			agCfg.Model = model
 		}
@@ -726,7 +763,6 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		if firecrawl != "" {
 			agCfg.FirecrawlKey = firecrawl
 		}
-		agCfg.PermInternet = permInternet
 		agCfg.PermRead = permRead
 		agCfg.PermWrite = permWrite
 		agCfg.PermDelete = permDelete
@@ -764,8 +800,8 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 
 		sessionMutex.Lock()
 		ag := agent.New(agCfg)
-		home, _ := os.UserHomeDir()
-		convPath := filepath.Join(home, ".eva", "conversations", sessionID+".json")
+		home2, _ := os.UserHomeDir()
+		convPath := filepath.Join(home2, ".eva", "conversations", sessionID+".json")
 		if convData, err := os.ReadFile(convPath); err == nil {
 			var prevMsgs []agent.Message
 			if json.Unmarshal(convData, &prevMsgs) == nil {
