@@ -107,11 +107,16 @@ h1 { color: var(--accent); margin-bottom: 20px; font-size: 28px; }
 .tab:hover { border-color: var(--accent); color: var(--text); }
 .tab.active { background: var(--accent); color: var(--accent-on); border-color: var(--accent); }
 
-.cmd { width: 100%; padding: 14px 16px; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 12px; font-size: 15px; outline: none; transition: border-color 0.2s; background: var(--bg-1); color: var(--text); }
+.cmd { width: 100%; padding: 14px 16px; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 12px; font-size: 15px; outline: none; transition: border-color 0.2s; background: var(--bg-1); color: var(--text); resize: none; overflow: hidden; }
+
 .cmd:focus { border-color: var(--accent); }
-.cmd-row { display: flex; gap: 8px; align-items: center; }
-.cmd-row input[name="command"] { flex: 1; margin-bottom: 0; min-width: 0; }
+
+.cmd-row { display: flex; flex-direction: column; gap: 8px; }
+.cmd-row .cmd { width: 100%; margin: 0; min-width: 0; }
+.cmd-row .cmd-buttons { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
 .cmd-row label { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text-muted); cursor: pointer; }
+.cmd-row .upload-label { margin:0; font-size: 20px; }
+.cmd-row button { white-space: nowrap; }
 button { padding: 12px 24px; border-radius: 8px; border: none; background: var(--accent); color: var(--accent-on); cursor: pointer; font-weight: 600; font-size: 14px; transition: all 0.2s; }
 button:hover { background: var(--accent-hover); transform: translateY(-1px); }
 button:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
@@ -285,10 +290,12 @@ button { padding: 12px 16px; font-size: 14px; }
                                 <div class="ctx-meter"><div class="ctx-bar" id="ctx-bar"></div></div>
                                 <form id="cmd-form" style="margin-bottom: 20px;">
                                 <div class="cmd-row">
-                                                <input class="cmd" name="command" placeholder="Digite ou fale..." autofocus>
-                                                <label id="upload-label" class="upload-label" title="Enviar arquivo">📎<input type="file" id="upload-input" style="display:none"></label>
-                                                <button type="button" id="mic-btn" title="Falar">🎙️</button>
-                                                <button type="submit">Executar</button>
+                                                <textarea class="cmd" name="command" placeholder="Digite ou fale..." rows="1" autofocus></textarea>
+                                                <div class="cmd-buttons">
+                                                        <label id="upload-label" class="upload-label" title="Enviar arquivo">📎<input type="file" id="upload-input" style="display:none"></label>
+                                                        <button type="button" id="mic-btn" title="Falar">🎙️</button>
+                                                        <button type="submit">Executar</button>
+                                                </div>
                                         </div>
                                         <div style="display:flex;align-items:center;gap:8px;margin-top:8px;">
                                                 <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-muted);cursor:pointer;">
@@ -639,7 +646,7 @@ button { padding: 12px 16px; font-size: 14px; }
                 document.getElementById('cmd-form').addEventListener('submit', async e => {
                         e.preventDefault();
                         const btn = e.target.querySelector('button[type="submit"]');
-                        const inputEl = e.target.querySelector('input[name="command"]');
+                        const inputEl = e.target.querySelector('textarea[name="command"]');
                         const input = inputEl.value.trim();
 
                         // ── /workspace command ────────────────────────────────
@@ -849,15 +856,16 @@ button { padding: 12px 16px; font-size: 14px; }
                         try {
                                 const res = await fetch('/config');
                                 const cfg = await res.json();
+                                // Always load from server config (overrides localStorage for cross-browser sync)
                                 ['firecrawl','model','gateway'].forEach(k => {
-                                        if (!localStorage.getItem('eva_'+k) && cfg[k]) {
+                                        if (cfg[k] !== undefined) {
                                                 document.getElementById('settings-'+k).value = cfg[k];
                                                 localStorage.setItem('eva_'+k, cfg[k]);
                                         }
                                 });
                                 ['internet','read','write','delete','exec','root','verbose'].forEach(k => {
                                         const id = 'perm-'+k;
-                                        if (!localStorage.getItem('eva_perm_'+k) && cfg['perm_'+k]) {
+                                        if (cfg['perm_'+k] !== undefined) {
                                                 document.getElementById(id).checked = cfg['perm_'+k];
                                                 localStorage.setItem('eva_perm_'+k, cfg['perm_'+k]);
                                         }
@@ -865,28 +873,26 @@ button { padding: 12px 16px; font-size: 14px; }
                         } catch(e) {}
                 }
                 
-                ['model','gateway','firecrawl'].forEach(k => {
-                        const v = localStorage.getItem('eva_'+k);
-                        if (v) document.getElementById('settings-'+k).value = v;
-                });
-                ['internet','read','write','delete','exec','root','verbose'].forEach(k => {
-                        if (localStorage.getItem('eva_perm_'+k) === 'true') document.getElementById('perm-'+k).checked = true;
-                });
-                
                 document.getElementById('save-settings-btn').addEventListener('click', () => {
-                        const formData = new FormData();
+                        const cfg = {};
                         ['model','gateway','firecrawl'].forEach(k => {
                                 const v = document.getElementById('settings-'+k).value;
+                                cfg[k] = v;
                                 if (v) localStorage.setItem('eva_'+k, v);
-                                formData.append(k, v);
                         });
                         ['internet','read','write','delete','exec','root','verbose'].forEach(k => {
                                 const v = document.getElementById('perm-'+k).checked;
+                                cfg['perm_'+k] = v;
                                 localStorage.setItem('eva_perm_'+k, v);
-                                formData.append('perm_'+k, v);
                         });
-                        fetch('/config/save', { method: 'POST', body: formData });
-                        alert('Configurações salvas!');
+                        fetch('/config/save', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(cfg)
+                        }).then(r => {
+                                if (r.ok) alert('Configurações salvas!');
+                                else alert('Erro ao salvar configurações');
+                        });
                 });
                 
                 // Voz
@@ -902,15 +908,28 @@ button { padding: 12px 16px; font-size: 14px; }
 
                         recognition.onresult = e => {
                                 const text = e.results[0][0].transcript;
-                                const input = document.querySelector('input[name="command"]');
-                                input.value = (input.value ? input.value + ' ' : '') + text;
-                                input.focus();
-                                input.setSelectionRange(text.length, text.length);
+                                const txt = document.querySelector('textarea[name="command"]');
+                                txt.value = (txt.value ? txt.value + ' ' : '') + text;
+                                txt.focus();
+                                txt.setSelectionRange(txt.value.length, txt.value.length);
+                                autoResize();
                                 micBtn.classList.remove('listening');
                                 micBtn.textContent = '🎙️';
                         };
-                        recognition.onerror = () => { micBtn.classList.remove('listening'); micBtn.textContent = '🎙️'; };
-                        recognition.onend = () => { micBtn.classList.remove('listening'); micBtn.textContent = '🎙️'; };
+                        recognition.onerror = (e) => {
+                                console.log('[SPEECH] Erro:', e.error);
+                                micBtn.classList.remove('listening');
+                                micBtn.textContent = '🎙️';
+                                if (e.error === 'not-allowed') {
+                                        alert('Permita o acesso ao microfone nas configurações do navegador');
+                                } else if (e.error === 'network') {
+                                        alert('Erro de rede. No celular, o reconhecimento de voz pode requerer conexão HTTPS.');
+                                }
+                        };
+                        recognition.onend = () => {
+                                micBtn.classList.remove('listening');
+                                micBtn.textContent = '🎙️';
+                        };
 
                         micBtn.addEventListener('click', () => {
                                 if (micBtn.classList.contains('listening')) {
@@ -924,6 +943,7 @@ button { padding: 12px 16px; font-size: 14px; }
                 } else {
                         micBtn.title = 'Seu browser não suporta reconhecimento de voz';
                         micBtn.style.opacity = '0.4';
+                        micBtn.style.pointerEvents = 'none';
                 }
 
                 function speakText(text) {
@@ -1244,10 +1264,26 @@ button { padding: 12px 16px; font-size: 14px; }
                         };
                 }
 
-                // Inicialização
-                function escapeHtml(s) {
-                        return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-                }
+                 // Auto-resize textarea
+                 const cmdTextarea = document.querySelector('textarea[name="command"]');
+                 function autoResize() {
+                         cmdTextarea.style.height = 'auto';
+                         cmdTextarea.style.height = Math.min(cmdTextarea.scrollHeight, 200) + 'px';
+                 }
+                 cmdTextarea.addEventListener('input', autoResize);
+
+                 // Handle Enter (submit) and Shift+Enter (new line)
+                 cmdTextarea.addEventListener('keydown', e => {
+                         if (e.key === 'Enter' && !e.shiftKey) {
+                                 e.preventDefault();
+                                 document.getElementById('cmd-form').requestSubmit();
+                         }
+                 });
+
+                 // Inicialização
+                 function escapeHtml(s) {
+                         return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+                 }
                 loadServerConfig();
                 loadConversations();
                 loadWorkspaces();

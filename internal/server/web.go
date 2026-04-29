@@ -292,6 +292,9 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 
 	http.HandleFunc("/config", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
 		home, _ := os.UserHomeDir()
 		data, err := os.ReadFile(filepath.Join(home, ".eva", "config.json"))
 		if err != nil {
@@ -303,40 +306,57 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 
 	http.HandleFunc("/config/save", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" {
+			log.Println("[CONFIG-SAVE] Método não é POST")
 			return
 		}
-		if err := r.ParseForm(); err != nil {
-			http.Error(w, "bad request", 400)
-			return
-		}
+
+		log.Println("[CONFIG-SAVE] Recebendo save de config")
 		home, _ := os.UserHomeDir()
 		cfgDir := filepath.Join(home, ".eva")
 		os.MkdirAll(cfgDir, 0755)
+		cfgPath := filepath.Join(cfgDir, "config.json")
 
-		// Preserva terminal_enabled existente (só editável manualmente)
-		terminalEnabled := false
-		if existing, err := os.ReadFile(filepath.Join(cfgDir, "config.json")); err == nil {
-			var tmp map[string]any
-			if json.Unmarshal(existing, &tmp) == nil {
-				if v, ok := tmp["terminal_enabled"].(bool); ok {
-					terminalEnabled = v
-				}
+		// Carrega configuração existente
+		cfg := map[string]any{}
+		if existing, err := os.ReadFile(cfgPath); err == nil {
+			json.Unmarshal(existing, &cfg)
+			log.Printf("[CONFIG-SAVE] Config existente carregada: %v", cfg)
+		}
+
+		// Atualiza com novos valores do request
+		contentType := r.Header.Get("Content-Type")
+		log.Printf("[CONFIG-SAVE] Content-Type: %s", contentType)
+		
+		if strings.Contains(contentType, "application/json") {
+			var updates map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&updates); err != nil {
+				log.Printf("[CONFIG-SAVE] Erro ao decodificar JSON: %v", err)
+				http.Error(w, "bad request", 400)
+				return
 			}
+			log.Printf("[CONFIG-SAVE] JSON recebido: %v", updates)
+			for k, v := range updates {
+				cfg[k] = v
+			}
+		} else {
+			r.ParseForm()
+			log.Printf("[CONFIG-SAVE] Form recebido: %v", r.Form)
+			if v := r.FormValue("model"); v != "" { cfg["model"] = v }
+			if v := r.FormValue("gateway"); v != "" { cfg["gateway"] = v }
+			if v := r.FormValue("firecrawl"); v != "" { cfg["firecrawl"] = v }
+			cfg["perm_internet"] = r.FormValue("perm_internet") == "true"
+			cfg["perm_read"] = r.FormValue("perm_read") == "true"
+			cfg["perm_write"] = r.FormValue("perm_write") == "true"
+			cfg["perm_delete"] = r.FormValue("perm_delete") == "true"
+			cfg["perm_exec"] = r.FormValue("perm_exec") == "true"
+			cfg["perm_root"] = r.FormValue("perm_root") == "true"
+			cfg["verbose"] = r.FormValue("verbose") == "true"
 		}
 
-		cfg := map[string]any{
-			"firecrawl":        r.FormValue("firecrawl"),
-			"perm_internet":    r.FormValue("perm_internet") == "true",
-			"perm_read":        r.FormValue("perm_read") == "true",
-			"perm_write":       r.FormValue("perm_write") == "true",
-			"perm_delete":      r.FormValue("perm_delete") == "true",
-			"perm_exec":        r.FormValue("perm_exec") == "true",
-			"perm_root":        r.FormValue("perm_root") == "true",
-			"verbose":          r.FormValue("verbose") == "true",
-			"terminal_enabled": terminalEnabled,
-		}
+		log.Printf("[CONFIG-SAVE] Config final: %v", cfg)
 		data, _ := json.MarshalIndent(cfg, "", "  ")
-		os.WriteFile(filepath.Join(cfgDir, "config.json"), data, 0644)
+		os.WriteFile(cfgPath, data, 0644)
+		log.Printf("[CONFIG-SAVE] Config salva em %s", cfgPath)
 		w.Write([]byte(`{"ok":true}`))
 	})
 

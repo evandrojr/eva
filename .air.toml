@@ -3,7 +3,8 @@ testdata_dir = ""
 tmp_dir = "tmp"
 
 [build]
-  cmd = "go build -o eva ."
+   cmd="./update-service.sh"
+#  cmd = "go build -o eva ."
   delay = 1000
   exclude_dir = ["vendor", "tmp"]
   exclude_file = []
