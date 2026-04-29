@@ -564,10 +564,10 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 				return
 			}
 
-			// Not JSON — return raw text wrapped
-			text := string(data)
-			json.NewEncoder(w).Encode(map[string]any{"logs": []any{}, "raw_text": text, "source": "text"})
-			return
+		// Not JSON — return raw text as lines (similar to journalctl fallback)
+		rawLines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		json.NewEncoder(w).Encode(map[string]any{"logs": []any{}, "raw": rawLines, "source": "http"})
+		return
 		}
 		if resp != nil {
 			resp.Body.Close()

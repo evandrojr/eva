@@ -552,6 +552,18 @@ button { padding: 12px 16px; font-size: 14px; }
                         });
                 });
                 
+                // Theme toggle
+                const themeBtn = document.getElementById('theme-toggle-btn');
+                function applyTheme(light) {
+                        document.body.classList.toggle('light', light);
+                        themeBtn.textContent = light ? '☀️' : '🌙';
+                        localStorage.setItem('eva_theme', light ? 'light' : 'dark');
+                }
+                themeBtn.addEventListener('click', () => {
+                        applyTheme(!document.body.classList.contains('light'));
+                });
+                applyTheme(localStorage.getItem('eva_theme') === 'light');
+
                 // Logs
                 document.getElementById('log-toggle').addEventListener('change', e => {
                         const logs = document.getElementById('logs');
@@ -599,10 +611,12 @@ button { padding: 12px 16px; font-size: 14px; }
                                 const res = await fetch('/gwlogs' + (gw ? '?gateway=' + encodeURIComponent(gw) : ''));
                                 const data = await res.json();
                                 const box = document.getElementById('gateway-logs');
-                                if (data.source === 'journalctl' && data.raw) {
-                                        box.textContent = '[journalctl -u aigatiator]\n' + data.raw.join('\n');
+                                if ((data.source === 'journalctl' || data.source === 'http' || data.source === 'text') && data.raw) {
+                                        box.textContent = data.raw.join('\n');
                                 } else if (data.source === 'error') {
                                         box.textContent = 'Erro: ' + (data.error || 'desconhecido');
+                                } else if (data.raw_text) {
+                                        box.textContent = data.raw_text;
                                 } else {
                                         box.textContent = (data.logs || []).map(l => {
                                                 let line = `[${l.time}] ${l.method} ${l.path} ${l.status_code} ${l.duration_ms}ms`;
