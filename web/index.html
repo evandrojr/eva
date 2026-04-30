@@ -987,6 +987,24 @@ button { padding: 12px 16px; font-size: 14px; }
                         window.speechSynthesis.speak(utt);
                 }
 
+                // Diagnóstico
+                document.getElementById('diag-btn').addEventListener('click', async () => {
+                        const result = document.getElementById('diag-result');
+                        result.style.display = 'block';
+                        result.textContent = 'Executando diagnóstico...\n';
+                        try {
+                                const res = await fetch('/diag');
+                                const data = await res.json();
+                                let out = '';
+                                for (const [k, v] of Object.entries(data)) {
+                                        out += k + ': ' + (v === true ? '✅ OK' : (v === false ? '❌ FALHOU' : v)) + '\n';
+                                }
+                                result.textContent = out;
+                        } catch(e) {
+                                result.textContent = 'Erro: ' + e.message;
+                        }
+                });
+
                 // ── Upload ───────────────────────────────────────────────────
                 document.getElementById('upload-input').addEventListener('change', async e => {
                         const file = e.target.files[0];

@@ -835,6 +835,119 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 	if lan {
 		host = ""
 	}
+
+	// Diagnóstico endpoint
+	http.HandleFunc("/diag", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		result := map[string]any{}
+
+		// Load config
+		home, _ := os.UserHomeDir()
+		cfgPath := filepath.Join(home, ".eva", "config.json")
+		cfg := map[string]any{}
+		if data, err := os.ReadFile(cfgPath); err == nil {
+			json.Unmarshal(data, &cfg)
+		}
+
+		// Helper to safely get bool from config
+		getBool := func(key string) bool {
+			v, ok := cfg[key]
+			if !ok { return false }
+			switch b := v.(type) {
+			case bool: return b
+			case string: return b == "true" || b == "1"
+			case float64: return b != 0
+			default: return false
+			}
+		}
+
+		// Test internet (try a simple HTTP request)
+		if getBool("perm_internet") {
+			client := &http.Client{Timeout: 5 * time.Second}
+			resp, err := client.Get("https://www.google.com")
+			if err == nil && resp.StatusCode == 200 {
+				result["internet"] = true
+				result["internet_detail"] = "Google acessível"
+				resp.Body.Close()
+			} else {
+				result["internet"] = false
+				if err != nil {
+					result["internet_detail"] = "Erro: " + err.Error()
+				} else {
+					result["internet_detail"] = "HTTP " + fmt.Sprintf("%d", resp.StatusCode)
+				}
+			}
+		} else {
+			result["internet"] = false
+			result["internet_detail"] = "Permissão negada"
+		}
+
+		// Test Firecrawl
+		if fc, ok := cfg["firecrawl"].(string); ok && fc != "" {
+			result["firecrawl"] = true
+			l := len(fc)
+			if l > 10 { l = 10 }
+			result["firecrawl_detail"] = "Chave configurada: " + fc[:l] + "..."
+		} else {
+			result["firecrawl"] = false
+			result["firecrawl_detail"] = "Chave não configurada"
+		}
+
+		// Test shell execution
+		if getBool("perm_exec") {
+			result["shell"] = true
+			result["shell_detail"] = "Permitido"
+		} else {
+			result["shell"] = false
+			result["shell_detail"] = "Permissão negada"
+		}
+
+		// Test file read
+		if getBool("perm_read") {
+			result["read"] = true
+			result["read_detail"] = "Permitido"
+		} else {
+			result["read"] = false
+			result["read_detail"] = "Permissão negada"
+		}
+
+		// Test file write
+		if getBool("perm_write") {
+			result["write"] = true
+			result["write_detail"] = "Permitido"
+		} else {
+			result["write"] = false
+			result["write_detail"] = "Permissão negada"
+		}
+
+		// Test root access
+		if getBool("perm_root") {
+			result["root"] = true
+			result["root_detail"] = "Permitido"
+		} else {
+			result["root"] = false
+			result["root_detail"] = "Permissão negada"
+		}
+
+		// Test gateway
+		gateway := "http://localhost:1313/v1/chat/completions"
+		if g, ok := cfg["gateway"].(string); ok && g != "" {
+			gateway = g
+		}
+		client := &http.Client{Timeout: 5 * time.Second}
+		resp, err := client.Get(strings.TrimSuffix(gateway, "/chat/completions"))
+		if err == nil {
+			result["gateway"] = true
+			result["gateway_detail"] = "Acessível: " + gateway
+			resp.Body.Close()
+		} else {
+			result["gateway"] = false
+			result["gateway_detail"] = "Erro: " + err.Error()
+		}
+
+		json.NewEncoder(w).Encode(result)
+	})
+
 	log.Printf("EVA Web http://localhost:%s", port)
 	return http.ListenAndServe(host+":"+port, nil)
 }
