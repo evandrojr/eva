@@ -1141,7 +1141,10 @@ func (a *Agent) doWebSearch(query string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	allocCtx, allocCancel := chromedp.NewExecAllocator(ctx, chromedp.DefaultExecAllocatorOptions[:]...)
+	allocCtx, allocCancel := chromedp.NewExecAllocator(ctx,
+		append(chromedp.DefaultExecAllocatorOptions[:],
+			chromedp.ExecPath("/usr/bin/chromium-browser"),
+		)...)
 	defer allocCancel()
 	taskCtx, taskCancel := chromedp.NewContext(allocCtx)
 	defer taskCancel()
@@ -1224,6 +1227,7 @@ func (a *Agent) fetchWithBrowser(url string) string {
 
 	var browserOpts []chromedp.ExecAllocatorOption
 	browserOpts = append(browserOpts,
+		chromedp.ExecPath("/usr/bin/chromium-browser"),
 		chromedp.Headless,
 		chromedp.DisableGPU,
 		chromedp.NoSandbox,
