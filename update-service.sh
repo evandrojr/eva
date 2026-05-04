@@ -13,8 +13,4 @@ echo "📦 Atualizando binário..."
 sudo cp eva-new /usr/local/bin/eva
 rm eva-new
 
-echo "🚀 Iniciando serviço..."
-sudo systemctl start eva
-
-echo "✅ Atualização concluída!"
-sudo systemctl status eva --no-pager -l
+echo "✅ Atualização concluída! (use 'sudo systemctl start eva' ou rode com air)"

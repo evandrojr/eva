@@ -547,7 +547,11 @@ func (a *Agent) sendRequest(reqBody map[string]any) ([]byte, error) {
 	}
 
 	tr := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: a.cfg.InsecureSkipVerify},
+		TLSClientConfig: &tls.Config{
+			InsecureSkipVerify:       a.cfg.InsecureSkipVerify,
+			MinVersion:               tls.VersionTLS12,
+			PreferServerCipherSuites: true,
+		},
 	}
 	client := &http.Client{Timeout: 120 * time.Second, Transport: tr}
 	resp, err := client.Do(httpReq)
@@ -1119,7 +1123,11 @@ func (a *Agent) doWebSearch(query string) (string, error) {
 			httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 
 			tr := &http.Transport{
-				TLSClientConfig: &tls.Config{InsecureSkipVerify: a.cfg.InsecureSkipVerify},
+				TLSClientConfig: &tls.Config{
+					InsecureSkipVerify:       a.cfg.InsecureSkipVerify,
+					MinVersion:               tls.VersionTLS12,
+					PreferServerCipherSuites: true,
+				},
 			}
 			client := &http.Client{Timeout: 30 * time.Second, Transport: tr}
 			resp, err := client.Do(httpReq)
@@ -1249,7 +1257,11 @@ func (a *Agent) doWebFetch(url string) (string, error) {
 	}
 
 	tr := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: a.cfg.InsecureSkipVerify},
+		TLSClientConfig: &tls.Config{
+			InsecureSkipVerify:       a.cfg.InsecureSkipVerify,
+			MinVersion:               tls.VersionTLS12,
+			PreferServerCipherSuites: true,
+		},
 	}
 	client := &http.Client{Timeout: 30 * time.Second, Transport: tr}
 	req, err := http.NewRequest("GET", url, nil)

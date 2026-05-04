@@ -3,15 +3,14 @@ testdata_dir = ""
 tmp_dir = "tmp"
 
 [build]
-   cmd="./update-service.sh"
-#  cmd = "go build -o eva ."
+   cmd = "sudo systemctl stop eva 2>/dev/null; go build -o eva . && sudo cp eva /usr/local/bin/eva && sudo systemctl start eva"
   delay = 1000
   exclude_dir = ["vendor", "tmp"]
   exclude_file = []
   exclude_regex = ["(_test\\.go|_mock\\.go)$"]
   exclude_unchanged = false
   follow_symlinks = false
-  full_bin = "./eva -web"
+  full_bin = "sudo systemctl status eva --no-pager"
   include_dir = []
   include_ext = ["go", "tpl", "tmpl", "html"]
   include_file = []

@@ -1111,7 +1111,11 @@ if cfgData, err := os.ReadFile(filepath.Join(home, ".eva", "config.json")); err 
 		}
 
 		tr := &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: insecureSkipVerify},
+			TLSClientConfig: &tls.Config{
+				InsecureSkipVerify:       insecureSkipVerify,
+				MinVersion:               tls.VersionTLS12,
+				PreferServerCipherSuites: true,
+			},
 		}
 		client := &http.Client{Timeout: 60 * time.Second, Transport: tr}
 		resp, err := client.Do(httpReq)
