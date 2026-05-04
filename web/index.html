@@ -311,11 +311,13 @@ button { padding: 12px 16px; font-size: 14px; }
                                                         <input type="checkbox" id="log-toggle" checked>
                                                         <span class="slider"></span>
                                                 </label>
-                                                <span>AI Gateway</span>
+                                                <button class="ws-file-btn" onclick="copyLogs('logs')" style="padding:4px 8px !important; margin-left:8px;">Copiar</button>
+                                                <span style="margin-left:16px;">AI Gateway</span>
                                                 <label class="switch">
                                                         <input type="checkbox" id="gwlog-toggle" checked>
                                                         <span class="slider"></span>
                                                 </label>
+                                                <button class="ws-file-btn" onclick="copyLogs('gateway-logs')" style="padding:4px 8px !important; margin-left:8px;">Copiar</button>
                                         </div>
                                         <div id="logs" class="log-box" style="display:block"></div>
                                         <div id="gateway-logs" class="log-box" style="display:block"></div>
@@ -383,6 +385,11 @@ button { padding: 12px 16px; font-size: 14px; }
                                         <input type="text" id="settings-gateway" placeholder="http://localhost:1313/v1/chat/completions">
                                 </div>
                                 <div class="settings-section">
+                                        <h3>LLM API Key</h3>
+                                        <input type="password" id="settings-llm-key" class="settings-input" placeholder="Chave da API (não preenchido = manter atual)">
+                                        <div id="llm-key-masked" style="font-size:12px;color:var(--text-muted);margin-bottom:8px;font-family:monospace;"></div>
+                                </div>
+                                <div class="settings-section">
                                         <h3>Firecrawl API Key</h3>
                                         <input type="text" id="settings-firecrawl" placeholder="fc-...">
                                 </div>
@@ -396,6 +403,7 @@ button { padding: 12px 16px; font-size: 14px; }
                                                 <label><input type="checkbox" id="perm-exec"><span>Executar Shell</span></label>
                                                 <label><input type="checkbox" id="perm-root"><span>Root</span></label>
                                                 <label><input type="checkbox" id="perm-verbose"><span>Verbose</span></label>
+                                                <label title="Ignorar erros de certificado SSL (necessário se usar firewall que intercepta HTTPS)"><input type="checkbox" id="perm-insecure_skip_verify"><span>Ignorar TLS</span></label>
                                         </div>
                                 </div>
                                 <button id="save-settings-btn">Salvar Configurações</button>
@@ -486,6 +494,11 @@ button { padding: 12px 16px; font-size: 14px; }
                 async function loadConversation(id) {
                         currentSessionId = id;
                         localStorage.setItem('eva_current_session', id);
+                        
+                        // Muda para a aba Resenhar se estiver em outra
+                        const tabBtn = document.querySelector('.tab[data-tab="cmd"]');
+                        if (tabBtn) tabBtn.click();
+
                         try {
                                 const res = await fetch('/conversation?id=' + encodeURIComponent(id));
                                 const msgs = await res.json();
@@ -517,6 +530,11 @@ button { padding: 12px 16px; font-size: 14px; }
                         document.getElementById('ai-messages').innerHTML = '';
                         updateContextInfo([]);
                         loadConversations();
+
+                        // Muda para a aba Resenhar se estiver em outra
+                        const tabBtn = document.querySelector('.tab[data-tab="cmd"]');
+                        if (tabBtn) tabBtn.click();
+
                         closeSidebar();
                 });
                 
@@ -869,11 +887,21 @@ button { padding: 12px 16px; font-size: 14px; }
                                                 localStorage.setItem('eva_'+k, cfg[k]);
                                         }
                                 });
-                                ['internet','read','write','delete','exec','root','verbose'].forEach(k => {
+
+                                if (cfg.llm_api_key_masked) {
+                                        document.getElementById('llm-key-masked').textContent = 'Chave: ' + cfg.llm_api_key_masked;
+                                } else {
+                                        document.getElementById('llm-key-masked').textContent = 'Chave não configurada';
+                                }
+
+                                ['internet','read','write','delete','exec','root','verbose','insecure_skip_verify'].forEach(k => {
                                         const id = 'perm-'+k;
                                         if (cfg['perm_'+k] !== undefined) {
                                                 document.getElementById(id).checked = cfg['perm_'+k];
                                                 localStorage.setItem('eva_perm_'+k, cfg['perm_'+k]);
+                                        } else if (cfg[k] !== undefined) {
+                                                document.getElementById(id).checked = cfg[k];
+                                                localStorage.setItem('eva_perm_'+k, cfg[k]);
                                         }
                                 });
                         } catch(e) {}
@@ -886,18 +914,28 @@ button { padding: 12px 16px; font-size: 14px; }
                                 cfg[k] = v;
                                 if (v) localStorage.setItem('eva_'+k, v);
                         });
-                        ['internet','read','write','delete','exec','root','verbose'].forEach(k => {
+
+                        const llmKey = document.getElementById('settings-llm-key').value.trim();
+                        if (llmKey) cfg['llm_api_key'] = llmKey;
+
+                        ['internet','read','write','delete','exec','root','verbose','insecure_skip_verify'].forEach(k => {
                                 const v = document.getElementById('perm-'+k).checked;
                                 cfg['perm_'+k] = v;
                                 localStorage.setItem('eva_perm_'+k, v);
+                                if (k === 'insecure_skip_verify') cfg[k] = v;
                         });
                         fetch('/config/save', {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
                                 body: JSON.stringify(cfg)
                         }).then(r => {
-                                if (r.ok) alert('Configurações salvas!');
-                                else alert('Erro ao salvar configurações');
+                                if (r.ok) {
+                                        alert('Configurações salvas!');
+                                        document.getElementById('settings-llm-key').value = '';
+                                        loadServerConfig();
+                                } else {
+                                        alert('Erro ao salvar configurações');
+                                }
                         });
                 });
 
@@ -1321,6 +1359,18 @@ button { padding: 12px 16px; font-size: 14px; }
                  function escapeHtml(s) {
                          return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
                  }
+
+                 function copyLogs(id) {
+                         const el = document.getElementById(id);
+                         const text = el.textContent;
+                         navigator.clipboard.writeText(text).then(() => {
+                                 const btn = event.currentTarget;
+                                 const original = btn.textContent;
+                                 btn.textContent = 'Copiado!';
+                                 setTimeout(() => btn.textContent = original, 2000);
+                         });
+                 }
+
                 loadServerConfig();
                 loadConversations();
                 loadWorkspaces();

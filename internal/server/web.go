@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"crypto/tls"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -113,6 +114,9 @@ func Run(args []string, webFS embed.FS) error {
 			if v, ok := tmp["verbose"].(bool); ok {
 				cfg.Verbose = v
 			}
+			if v, ok := tmp["insecure_skip_verify"].(bool); ok {
+				cfg.InsecureSkipVerify = v
+			}
 			// terminal_enabled in config file overrides default (but CLI flag takes precedence)
 			if !cfg.TerminalEnabled {
 				if v, ok := tmp["terminal_enabled"].(bool); ok {
@@ -122,14 +126,21 @@ func Run(args []string, webFS embed.FS) error {
 		}
 	}
 
+	apiKey := cfg.APIKey
+	if apiKey == "" {
+		apiKey = os.Getenv("LLM_API_KEY")
+	}
+
 	ag := agent.New(agent.Config{
-		Model:        cfg.Model,
-		Session:      cfg.Session,
-		Yes:          cfg.Yes,
-		PermInternet: cfg.PermInternet,
-		PermExec:     cfg.PermExec,
-		Verbose:      cfg.Verbose,
-		FirecrawlKey: os.Getenv("FIRECRAWL_API_KEY"),
+		Model:              cfg.Model,
+		APIKey:             apiKey,
+		Session:            cfg.Session,
+		Yes:                cfg.Yes,
+		PermInternet:       cfg.PermInternet,
+		PermExec:           cfg.PermExec,
+		Verbose:            cfg.Verbose,
+		InsecureSkipVerify: cfg.InsecureSkipVerify,
+		FirecrawlKey:       os.Getenv("FIRECRAWL_API_KEY"),
 	})
 
 	if cfg.Interactive || cfg.Terminal {
@@ -301,7 +312,13 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			json.NewEncoder(w).Encode(map[string]any{})
 			return
 		}
-		w.Write(data)
+		var cfg map[string]any
+		json.Unmarshal(data, &cfg)
+		if key, ok := cfg["llm_api_key"].(string); ok && key != "" {
+			cfg["llm_api_key_masked"] = telegram.MaskToken(key)
+			delete(cfg, "llm_api_key")
+		}
+		json.NewEncoder(w).Encode(cfg)
 	})
 
 	http.HandleFunc("/config/save", func(w http.ResponseWriter, r *http.Request) {
@@ -344,6 +361,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			if v := r.FormValue("model"); v != "" { cfg["model"] = v }
 			if v := r.FormValue("gateway"); v != "" { cfg["gateway"] = v }
 			if v := r.FormValue("firecrawl"); v != "" { cfg["firecrawl"] = v }
+			if v := r.FormValue("llm_api_key"); v != "" { cfg["llm_api_key"] = v }
 			cfg["perm_internet"] = r.FormValue("perm_internet") == "true"
 			cfg["perm_read"] = r.FormValue("perm_read") == "true"
 			cfg["perm_write"] = r.FormValue("perm_write") == "true"
@@ -351,6 +369,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			cfg["perm_exec"] = r.FormValue("perm_exec") == "true"
 			cfg["perm_root"] = r.FormValue("perm_root") == "true"
 			cfg["verbose"] = r.FormValue("verbose") == "true"
+			cfg["insecure_skip_verify"] = r.FormValue("insecure_skip_verify") == "true"
 		}
 
 		log.Printf("[CONFIG-SAVE] Config final: %v", cfg)
@@ -740,6 +759,8 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		model := getVal("model")
 		gateway := getVal("gateway")
 		firecrawl := getVal("firecrawl")
+		llmKey := getVal("llm_api_key")
+		insecure := getBool("insecure_skip_verify")
 		permInternet := getBool("internet")
 		permRead := getBool("read")
 		permWrite := getBool("write")
@@ -753,7 +774,12 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			sessionID = fmt.Sprintf("%d", time.Now().UnixNano())
 		}
 
-		agCfg := agent.Config{Yes: true, PermInternet: permInternet, Verbose: verbose}
+		agCfg := agent.Config{
+			Yes:                true,
+			PermInternet:       permInternet,
+			Verbose:            verbose,
+			InsecureSkipVerify: insecure,
+		}
 		if model != "" {
 			agCfg.Model = model
 		}
@@ -762,6 +788,9 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		}
 		if firecrawl != "" {
 			agCfg.FirecrawlKey = firecrawl
+		}
+		if llmKey != "" {
+			agCfg.APIKey = llmKey
 		}
 		agCfg.PermRead = permRead
 		agCfg.PermWrite = permWrite
@@ -1044,6 +1073,20 @@ func registerCompactHandler() {
 		if model == "" {
 			model = "deepseek-chat"
 		}
+// Get API Key and Insecure setting from saved config for compact handler
+var apiKey string
+var insecureSkipVerify bool
+if cfgData, err := os.ReadFile(filepath.Join(home, ".eva", "config.json")); err == nil {
+	var cfg map[string]any
+	if json.Unmarshal(cfgData, &cfg) == nil {
+		if v, ok := cfg["llm_api_key"].(string); ok {
+			apiKey = v
+		}
+		if v, ok := cfg["insecure_skip_verify"].(bool); ok {
+			insecureSkipVerify = v
+		}
+	}
+}
 
 		summaryPrompt := []map[string]any{
 			{"role": "system", "content": "You are a helpful assistant. Summarize the following conversation into a compact but complete summary that preserves all important facts, decisions, code snippets, file paths, and context. Write in the same language as the conversation. Be thorough but concise."},
@@ -1057,7 +1100,21 @@ func registerCompactHandler() {
 			"temperature": 0.3,
 		})
 
-		resp, err := http.Post(gatewayURL, "application/json", strings.NewReader(string(reqBody)))
+		httpReq, err := http.NewRequest("POST", gatewayURL, strings.NewReader(string(reqBody)))
+		if err != nil {
+			http.Error(w, "failed to create request: "+err.Error(), 500)
+			return
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		if apiKey != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+		}
+
+		tr := &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: insecureSkipVerify},
+		}
+		client := &http.Client{Timeout: 60 * time.Second, Transport: tr}
+		resp, err := client.Do(httpReq)
 		if err != nil {
 			http.Error(w, "LLM request failed: "+err.Error(), 502)
 			return

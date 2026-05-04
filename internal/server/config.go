@@ -7,29 +7,32 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 )
 
 // Config holds all CLI configuration.
 type Config struct {
-	Execute         string
-	ExecuteFile     string
-	Model           string
-	Interactive     bool
-	Terminal        bool
-	Web             bool
-	Lan             bool
-	Port            string
-	Install         bool
-	Session         bool
-	Yes             bool
-	Setup           bool
-	Help            bool
-	PermInternet    bool
-	Verbose         bool
-	PermExec        bool
-	TerminalEnabled bool // enable web terminal (not settable via HTTP)
+	Execute            string
+	ExecuteFile        string
+	Model              string
+	APIKey             string
+	Interactive        bool
+	Terminal           bool
+	Web                bool
+	Lan                bool
+	Port               string
+	Install            bool
+	Session            bool
+	Yes                bool
+	Setup              bool
+	Help               bool
+	PermInternet       bool
+	Verbose            bool
+	PermExec           bool
+	TerminalEnabled    bool // enable web terminal (not settable via HTTP)
+	InsecureSkipVerify bool // skip TLS verification
 }
 
 func ParseArgs(args []string) (Config, error) {
@@ -48,6 +51,7 @@ func ParseArgs(args []string) (Config, error) {
 	fs.StringVar(&cfg.Execute, "e", "", "Execute task as string")
 	fs.StringVar(&cfg.ExecuteFile, "ef", "", "Execute task from file")
 	fs.StringVar(&cfg.Model, "m", "", "Model to use")
+	fs.StringVar(&cfg.APIKey, "k", "", "LLM API Key")
 	fs.BoolVar(&cfg.Interactive, "i", false, "Interactive REPL mode")
 	fs.BoolVar(&cfg.Terminal, "basic_term", false, "Terminal compatibility mode (SSH/WSL)")
 	fs.BoolVar(&cfg.Web, "web", false, "Web UI mode")
@@ -61,6 +65,7 @@ func ParseArgs(args []string) (Config, error) {
 	fs.BoolVar(&cfg.Help, "h", false, "Show this help")
 	fs.BoolVar(&cfg.Setup, "setup", false, "Setup API keys")
 	fs.BoolVar(&cfg.TerminalEnabled, "terminal", false, "Enable web terminal (PTY) — cannot be enabled via HTTP")
+	fs.BoolVar(&cfg.InsecureSkipVerify, "insecure", false, "Skip TLS verification")
 
 	if err := fs.Parse(args[1:]); err != nil {
 		if err == flag.ErrHelp {
@@ -89,10 +94,12 @@ Options:
   -i           Interactive mode
   -term        Terminal mode
   -web         Web UI
+  -k string    LLM API Key
   -lan         Serve on LAN (all interfaces)
   -port        Web port (default 11313)
   -install     Install as systemd service (requires root)
   -y           Skip confirmation
+  -insecure    Skip TLS verification
   -h           Help`)
 }
 
@@ -107,27 +114,49 @@ func SetupAPIKeys() error {
 		existing = string(data)
 	}
 
-	fmt.Print("Firecrawl API Key (fc-...): ")
 	reader := bufio.NewReader(os.Stdin)
-	key, _ := reader.ReadString('\n')
-	key = strings.TrimSpace(key)
 
-	if key == "" && existing != "" {
-		fmt.Println("Using existing key")
+	fmt.Print("LLM API Key: ")
+	llmKey, _ := reader.ReadString('\n')
+	llmKey = strings.TrimSpace(llmKey)
+
+	fmt.Print("Firecrawl API Key (fc-...): ")
+	fcKey, _ := reader.ReadString('\n')
+	fcKey = strings.TrimSpace(fcKey)
+
+	if llmKey == "" && fcKey == "" && existing != "" {
+		fmt.Println("Using existing keys")
 		return nil
 	}
 
-	if key == "" {
-		return fmt.Errorf("no key provided")
+	env := existing
+	if llmKey != "" {
+		if strings.Contains(env, "LLM_API_KEY") {
+			// Replace existing
+			re := regexp.MustCompile(`(?m)^LLM_API_KEY=.*$`)
+			env = re.ReplaceAllString(env, "LLM_API_KEY="+llmKey)
+		} else {
+			if env != "" && !strings.HasSuffix(env, "\n") {
+				env += "\n"
+			}
+			env += "LLM_API_KEY=" + llmKey
+		}
 	}
 
-	env := fmt.Sprintf("FIRECRAWL_API_KEY=%s", key)
-	if existing != "" && !strings.Contains(existing, "FIRECRAWL_API_KEY") {
-		env = existing + "\n" + env
+	if fcKey != "" {
+		if strings.Contains(env, "FIRECRAWL_API_KEY") {
+			re := regexp.MustCompile(`(?m)^FIRECRAWL_API_KEY=.*$`)
+			env = re.ReplaceAllString(env, "FIRECRAWL_API_KEY="+fcKey)
+		} else {
+			if env != "" && !strings.HasSuffix(env, "\n") {
+				env += "\n"
+			}
+			env += "FIRECRAWL_API_KEY=" + fcKey
+		}
 	}
 
 	os.WriteFile(path, []byte(env), 0644)
-	fmt.Println("API key saved to", path)
+	fmt.Println("API keys saved to", path)
 	return nil
 }
 

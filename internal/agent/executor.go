@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/user"
@@ -57,6 +59,9 @@ func loadConfig() {
 	if key, ok := cfg["firecrawl"].(string); ok && key != "" && os.Getenv("FIRECRAWL_API_KEY") == "" {
 		os.Setenv("FIRECRAWL_API_KEY", key)
 	}
+	if key, ok := cfg["llm_api_key"].(string); ok && key != "" && os.Getenv("LLM_API_KEY") == "" {
+		os.Setenv("LLM_API_KEY", key)
+	}
 }
 
 func loadEnv() {
@@ -81,22 +86,24 @@ func loadEnv() {
 const GatewayURL = "http://localhost:1313/v1/chat/completions"
 
 type Config struct {
-	Model           string
-	Gateway         string
-	FirecrawlKey    string
-	Session         bool
-	SessionPath     string
-	Yes             bool
-	Interactive     bool
-	PermInternet    bool
-	PermRead        bool
-	PermWrite       bool
-	PermDelete      bool
-	PermExec        bool
-	PermRoot        bool
-	Verbose         bool
-	WorkspacePath   string // override pwd in system prompt
-	WorkspaceMemory string // prepended to system prompt
+	Model              string
+	Gateway            string
+	APIKey             string
+	FirecrawlKey       string
+	Session            bool
+	SessionPath        string
+	Yes                bool
+	Interactive        bool
+	PermInternet       bool
+	PermRead           bool
+	PermWrite          bool
+	PermDelete         bool
+	PermExec           bool
+	PermRoot           bool
+	Verbose            bool
+	InsecureSkipVerify bool
+	WorkspacePath      string // override pwd in system prompt
+	WorkspaceMemory    string // prepended to system prompt
 	// OnBlockedCmd is called when the harness blocks a command.
 	// cmd = the blocked command, reason = human-readable reason.
 	OnBlockedCmd func(cmd, reason string)
@@ -207,9 +214,9 @@ func (a *Agent) saveSession() {
 func (a *Agent) messagesForRequest() []map[string]any {
 	var result []map[string]any
 	for _, m := range a.messages {
-		msg := map[string]any{"role": m.Role}
-		if m.Content != "" {
-			msg["content"] = m.Content
+		msg := map[string]any{
+			"role":    m.Role,
+			"content": m.Content, // Always include content, even if empty
 		}
 		if len(m.ToolCalls) > 0 {
 			msg["tool_calls"] = m.ToolCalls
@@ -535,8 +542,14 @@ func (a *Agent) sendRequest(reqBody map[string]any) ([]byte, error) {
 		return nil, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
+	if a.cfg.APIKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+a.cfg.APIKey)
+	}
 
-	client := &http.Client{Timeout: 120 * time.Second}
+	tr := &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: a.cfg.InsecureSkipVerify},
+	}
+	client := &http.Client{Timeout: 120 * time.Second, Transport: tr}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return nil, err
@@ -1105,7 +1118,10 @@ func (a *Agent) doWebSearch(query string) (string, error) {
 			httpReq.Header.Set("Content-Type", "application/json")
 			httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 
-			client := &http.Client{Timeout: 30 * time.Second}
+			tr := &http.Transport{
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: a.cfg.InsecureSkipVerify},
+			}
+			client := &http.Client{Timeout: 30 * time.Second, Transport: tr}
 			resp, err := client.Do(httpReq)
 			if err == nil {
 				defer resp.Body.Close()
@@ -1125,7 +1141,7 @@ func (a *Agent) doWebSearch(query string) (string, error) {
 								title, _ := m["title"].(string)
 								url, _ := m["url"].(string)
 								desc, _ := m["description"].(string)
-								output += fmt.Sprintf("%d. %s\n   %s\n   %s\n\n", i+1, title, url, desc)
+								output += fmt.Sprintf("%d. %s\n   %s\n   %s\n\n", i+1, cleanText(title), url, cleanText(desc))
 							}
 						}
 					}
@@ -1141,37 +1157,56 @@ func (a *Agent) doWebSearch(query string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	allocCtx, allocCancel := chromedp.NewExecAllocator(ctx,
-		append(chromedp.DefaultExecAllocatorOptions[:],
-			chromedp.ExecPath("/usr/bin/chromium-browser"),
-		)...)
+	// Procura por binários de browser disponíveis
+	browserPath := "/usr/bin/google-chrome"
+	if _, err := os.Stat("/usr/bin/google-chrome-stable"); err == nil {
+		browserPath = "/usr/bin/google-chrome-stable"
+	} else if _, err := os.Stat("/usr/bin/chromium-browser"); err == nil {
+		browserPath = "/usr/bin/chromium-browser"
+	}
+
+	var browserOpts []chromedp.ExecAllocatorOption
+	browserOpts = append(browserOpts,
+		chromedp.ExecPath(browserPath),
+		chromedp.Headless,
+		chromedp.NoSandbox,
+		chromedp.DisableGPU,
+		chromedp.Flag("disable-dev-shm-usage", true),
+		chromedp.Flag("disable-web-security", true),
+	)
+
+	allocCtx, allocCancel := chromedp.NewExecAllocator(ctx, browserOpts...)
 	defer allocCancel()
 	taskCtx, taskCancel := chromedp.NewContext(allocCtx)
 	defer taskCancel()
 
-	if err := chromedp.Navigate(searchURL).Do(taskCtx); err != nil {
-		return "", fmt.Errorf("chromedp navigate failed: %w", err)
-	}
-
-	if err := chromedp.WaitVisible("#search").Do(taskCtx); err != nil {
-		return "", fmt.Errorf("chromedp wait failed: %w", err)
-	}
-
 	var resultHTML string
-	if err := chromedp.OuterHTML("html", &resultHTML).Do(taskCtx); err != nil {
-		return "", fmt.Errorf("chromedp outerHTML failed: %w", err)
+	err := chromedp.Run(taskCtx,
+		chromedp.Navigate(searchURL),
+		chromedp.Sleep(2*time.Second),
+		chromedp.OuterHTML("html", &resultHTML),
+	)
+	if err != nil {
+		return "", fmt.Errorf("chromedp execution failed (using %s): %w", browserPath, err)
 	}
 
 	var results []string
-	re := regexp.MustCompile(`<a href="(https?://[^\s"']+)"[^>]*>([^<]+)</a>`)
+	// Tenta capturar links de resultados de busca (padrão Google)
+	re := regexp.MustCompile(`<a href="/url\?q=(https?://[^&]+)&[^>]*>.*?<h3[^>]*>(.*?)</h3>`)
 	matches := re.FindAllStringSubmatch(resultHTML, -1)
+
+	if len(matches) == 0 {
+		// Fallback para busca direta se a estrutura for diferente (ex: desktop mode)
+		re = regexp.MustCompile(`<a href="(https?://[^"]+)"[^>]*>.*?<h3[^>]*>(.*?)</h3>`)
+		matches = re.FindAllStringSubmatch(resultHTML, -1)
+	}
+
 	seen := make(map[string]bool)
 	for _, m := range matches {
-		if len(m) == 3 {
-			url := m[1]
-			title := regexp.MustCompile(`<[^>]+>`).ReplaceAllString(m[2], "")
-			if !strings.Contains(url, "google") && !strings.Contains(url, "youtube.com/redirect") &&
-				!seen[url] && len(results) < 5 && len(url) > 20 {
+		if len(m) >= 3 {
+			url, _ := url.QueryUnescape(m[1])
+			title := cleanText(m[2])
+			if !strings.Contains(url, "google.com") && !seen[url] && len(results) < 5 {
 				seen[url] = true
 				results = append(results, fmt.Sprintf("%d. %s\n   %s\n\n", len(results)+1, title, url))
 			}
@@ -1179,10 +1214,33 @@ func (a *Agent) doWebSearch(query string) (string, error) {
 	}
 
 	if len(results) == 0 {
-		return "", fmt.Errorf("no results found")
+		// Última tentativa: capturar links genéricos se houver falha no título
+		re = regexp.MustCompile(`<a href="/url\?q=(https?://[^&]+)&`)
+		matches = re.FindAllStringSubmatch(resultHTML, -1)
+		for _, m := range matches {
+			u, _ := url.QueryUnescape(m[1])
+			if !strings.Contains(u, "google.com") && !seen[u] && len(results) < 5 {
+				seen[u] = true
+				results = append(results, fmt.Sprintf("%d. %s\n\n", len(results)+1, u))
+			}
+		}
+	}
+
+	if len(results) == 0 {
+		return "", fmt.Errorf("no results found (html length: %d)", len(resultHTML))
 	}
 
 	return strings.Join(results, ""), nil
+}
+
+func cleanText(s string) string {
+	// Remove tags HTML
+	s = regexp.MustCompile(`<[^>]+>`).ReplaceAllString(s, "")
+	// Decodifica entidades comuns
+	s = strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", "\"", "&#39;", "'").Replace(s)
+	// Remove espaços extras e quebras de linha
+	s = regexp.MustCompile(`\s+`).ReplaceAllString(s, " ")
+	return strings.TrimSpace(s)
 }
 
 func (a *Agent) doWebFetch(url string) (string, error) {
@@ -1190,7 +1248,10 @@ func (a *Agent) doWebFetch(url string) (string, error) {
 		return "", fmt.Errorf("internet access not allowed")
 	}
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	tr := &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: a.cfg.InsecureSkipVerify},
+	}
+	client := &http.Client{Timeout: 30 * time.Second, Transport: tr}
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return "", err
@@ -1208,11 +1269,7 @@ func (a *Agent) doWebFetch(url string) (string, error) {
 	}
 
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 50000))
-	content := string(body)
-
-	content = regexp.MustCompile(`<[^>]+>`).ReplaceAllString(content, " ")
-	content = regexp.MustCompile(`\s+`).ReplaceAllString(content, " ")
-	content = strings.TrimSpace(content)
+	content := cleanText(string(body))
 
 	if len(content) > 3000 {
 		content = content[:3000] + "..."
@@ -1225,9 +1282,17 @@ func (a *Agent) fetchWithBrowser(url string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	// Procura por binários de browser disponíveis
+	browserPath := "/usr/bin/google-chrome"
+	if _, err := os.Stat("/usr/bin/google-chrome-stable"); err == nil {
+		browserPath = "/usr/bin/google-chrome-stable"
+	} else if _, err := os.Stat("/usr/bin/chromium-browser"); err == nil {
+		browserPath = "/usr/bin/chromium-browser"
+	}
+
 	var browserOpts []chromedp.ExecAllocatorOption
 	browserOpts = append(browserOpts,
-		chromedp.ExecPath("/usr/bin/chromium-browser"),
+		chromedp.ExecPath(browserPath),
 		chromedp.Headless,
 		chromedp.DisableGPU,
 		chromedp.NoSandbox,
@@ -1250,10 +1315,11 @@ func (a *Agent) fetchWithBrowser(url string) string {
 
 	if err != nil {
 		if len(htmlContent) > 0 {
+			cleanHTML := cleanText(htmlContent)
 			re := regexp.MustCompile(`(\d{1,2}:\d{2}:\d{2}\s*(?:AM|PM)?)`)
-			matches := re.FindStringSubmatch(htmlContent)
+			matches := re.FindStringSubmatch(cleanHTML)
 			dateRe := regexp.MustCompile(`([A-Z][a-z]{2,}\s+[A-Z][a-z]{2,}\s+\d{1,2},?\s+\d{4})`)
-			dateMatch := dateRe.FindString(htmlContent)
+			dateMatch := dateRe.FindString(cleanHTML)
 			if len(matches) > 1 {
 				return fmt.Sprintf("Time: %s, Date: %s", matches[1], dateMatch)
 			}
@@ -1269,8 +1335,8 @@ func (a *Agent) fetchWithBrowser(url string) string {
 	}
 
 	return "Time not found"
-}
+	}
 
-func (a *Agent) evalLoop(reqBody map[string]any, toolResult string) bool {
+	func (a *Agent) evalLoop(reqBody map[string]any, toolResult string) bool {
 	return false
-}
+	}
