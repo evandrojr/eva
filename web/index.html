@@ -391,7 +391,8 @@ button { padding: 12px 16px; font-size: 14px; }
                                 </div>
                                 <div class="settings-section">
                                         <h3>Firecrawl API Key</h3>
-                                        <input type="text" id="settings-firecrawl" placeholder="fc-...">
+                                        <input type="password" id="settings-firecrawl" class="settings-input" placeholder="Chave da API (não preenchido = manter atual)">
+                                        <div id="firecrawl-masked" style="font-size:12px;color:var(--text-muted);margin-bottom:8px;font-family:monospace;"></div>
                                 </div>
                                 <div class="settings-section">
                                         <h3>Permissões</h3>
@@ -892,6 +893,12 @@ button { padding: 12px 16px; font-size: 14px; }
                                         document.getElementById('llm-key-masked').textContent = 'Chave: ' + cfg.llm_api_key_masked;
                                 } else {
                                         document.getElementById('llm-key-masked').textContent = 'Chave não configurada';
+                                }
+
+                                if (cfg.firecrawl_masked) {
+                                        document.getElementById('firecrawl-masked').textContent = 'Chave: ' + cfg.firecrawl_masked;
+                                } else {
+                                        document.getElementById('firecrawl-masked').textContent = 'Chave não configurada';
                                 }
 
                                 ['internet','read','write','delete','exec','root','verbose','insecure_skip_verify'].forEach(k => {

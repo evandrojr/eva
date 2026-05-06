@@ -318,6 +318,10 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			cfg["llm_api_key_masked"] = telegram.MaskToken(key)
 			delete(cfg, "llm_api_key")
 		}
+		if key, ok := cfg["firecrawl"].(string); ok && key != "" {
+			cfg["firecrawl_masked"] = telegram.MaskToken(key)
+			delete(cfg, "firecrawl")
+		}
 		json.NewEncoder(w).Encode(cfg)
 	})
 
@@ -914,9 +918,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		// Test Firecrawl
 		if fc, ok := cfg["firecrawl"].(string); ok && fc != "" {
 			result["firecrawl"] = true
-			l := len(fc)
-			if l > 10 { l = 10 }
-			result["firecrawl_detail"] = "Chave configurada: " + fc[:l] + "..."
+			result["firecrawl_detail"] = "Chave configurada: " + telegram.MaskToken(fc)
 		} else {
 			result["firecrawl"] = false
 			result["firecrawl_detail"] = "Chave não configurada"
