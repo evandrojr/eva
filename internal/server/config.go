@@ -170,7 +170,7 @@ const evaUser = "eva"
 const evaHome = "/var/lib/eva"
 const evaBin = "/usr/local/bin/eva"
 
-func InstallService(port string) error {
+func InstallService(port string, https bool, httpsPort string) error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("service install only supported on Linux")
 	}
@@ -237,6 +237,10 @@ func InstallService(port string) error {
 	}
 
 	// ── 4. Criar unit systemd ────────────────────────────────────────────────
+	httpsFlag := ""
+	if https {
+		httpsFlag = " -https -https-port " + httpsPort
+	}
 	unit := fmt.Sprintf(`[Unit]
 Description=EVA - Agente de IA
 After=network.target
@@ -247,14 +251,14 @@ User=%s
 Group=%s
 WorkingDirectory=%s
 Environment=HOME=%s
-ExecStart=%s -web -lan -port %s
+ExecStart=%s -web -lan%s
 Restart=always
 RestartSec=5
 NoNewPrivileges=true
 
 [Install]
 WantedBy=multi-user.target
-`, evaUser, evaUser, evaHome, evaHome, evaBin, port)
+`, evaUser, evaUser, evaHome, evaHome, evaBin, httpsFlag)
 
 	unitPath := "/etc/systemd/system/eva.service"
 	if err := os.WriteFile(unitPath, []byte(unit), 0644); err != nil {

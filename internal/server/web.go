@@ -102,7 +102,7 @@ func Run(args []string, webFS embed.FS) error {
 	}
 
 	if cfg.Install {
-		return InstallService(cfg.Port)
+		return InstallService(cfg.Port, cfg.HTTPS, cfg.HTTPSPort)
 	}
 
 	// Load local config
