@@ -23,6 +23,8 @@ type Config struct {
 	Web                bool
 	Lan                bool
 	Port               string
+	HTTPS              bool // enable HTTPS with self-signed certificate
+	HTTPSPort          string // HTTPS port (default 11333)
 	Install            bool
 	Session            bool
 	Yes                bool
@@ -36,7 +38,7 @@ type Config struct {
 }
 
 func ParseArgs(args []string) (Config, error) {
-	cfg := Config{Port: "11313", PermInternet: true}
+	cfg := Config{Port: "11313", HTTPSPort: "11333", PermInternet: true}
 
 	for _, arg := range args[1:] {
 		if arg == "-h" || arg == "--help" {
@@ -66,6 +68,8 @@ func ParseArgs(args []string) (Config, error) {
 	fs.BoolVar(&cfg.Setup, "setup", false, "Setup API keys")
 	fs.BoolVar(&cfg.TerminalEnabled, "terminal", false, "Enable web terminal (PTY) — cannot be enabled via HTTP")
 	fs.BoolVar(&cfg.InsecureSkipVerify, "insecure", false, "Skip TLS verification")
+	fs.BoolVar(&cfg.HTTPS, "https", false, "Enable HTTPS with self-signed certificate")
+	fs.StringVar(&cfg.HTTPSPort, "https-port", "11333", "HTTPS port (default 11333)")
 
 	if err := fs.Parse(args[1:]); err != nil {
 		if err == flag.ErrHelp {
@@ -97,6 +101,8 @@ Options:
   -k string    LLM API Key
   -lan         Serve on LAN (all interfaces)
   -port        Web port (default 11313)
+  -https       Enable HTTPS with self-signed certificate
+  -https-port  HTTPS port (default 11333)
   -install     Install as systemd service (requires root)
   -y           Skip confirmation
   -insecure    Skip TLS verification

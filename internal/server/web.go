@@ -2,12 +2,18 @@ package server
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"embed"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -88,11 +94,11 @@ func Run(args []string, webFS embed.FS) error {
 	}
 
 	if cfg.Execute == "" && cfg.ExecuteFile == "" && !cfg.Interactive && !cfg.Terminal && !cfg.Web && !cfg.Install {
-		return runWebWithConfig(cfg.Port, cfg.Lan, cfg.TerminalEnabled, webFS)
+		return runWebWithConfig(cfg.Port, cfg.Lan, cfg.TerminalEnabled, webFS, cfg.HTTPS, cfg.HTTPSPort)
 	}
 
 	if cfg.Web {
-		return runWebWithConfig(cfg.Port, cfg.Lan, cfg.TerminalEnabled, webFS)
+		return runWebWithConfig(cfg.Port, cfg.Lan, cfg.TerminalEnabled, webFS, cfg.HTTPS, cfg.HTTPSPort)
 	}
 
 	if cfg.Install {
@@ -232,7 +238,7 @@ func saveConversation(sessionID string, ag *agent.Agent) {
 }
 
 func runWeb(port string, lan bool, webFS embed.FS) error {
-	return runWebWithConfig(port, lan, false, webFS)
+	return runWebWithConfig(port, lan, false, webFS, false, "11333")
 }
 
 // gatewayLogsURL derives the /logs endpoint from a full gateway chat URL.
@@ -250,7 +256,7 @@ func gatewayLogsURL(gatewayURL string) string {
 	return u.String()
 }
 
-func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS) error {
+func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS, https bool, httpsPort string) error {
 	terminalEnabled = enableTerminal
 	killExistingEvaOnPort(port)
 
@@ -979,8 +985,92 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		json.NewEncoder(w).Encode(result)
 	})
 
+	if https {
+		// Generate self-signed certificate
+		home, _ := os.UserHomeDir()
+		certDir := filepath.Join(home, ".eva", "ssl")
+		os.MkdirAll(certDir, 0755)
+		certPath := filepath.Join(certDir, "cert.pem")
+		keyPath := filepath.Join(certDir, "key.pem")
+
+		if err := generateSelfSignedCert(certPath, keyPath); err != nil {
+			return fmt.Errorf("erro gerando certificado: %v", err)
+		}
+
+		log.Printf("EVA Web HTTPS https://localhost:%s (certificado auto-assinado)", httpsPort)
+		log.Printf("Aviso: Aceite o aviso de certificado no navegador")
+		return http.ListenAndServeTLS(host+":"+httpsPort, certPath, keyPath, nil)
+	}
+
 	log.Printf("EVA Web http://localhost:%s", port)
 	return http.ListenAndServe(host+":"+port, nil)
+}
+
+// generateSelfSignedCert creates a self-signed certificate if it doesn't exist
+func generateSelfSignedCert(certPath, keyPath string) error {
+	if _, err := os.Stat(certPath); err == nil {
+		return nil // cert already exists
+	}
+
+	log.Println("[HTTPS] Gerando certificado auto-assinado...")
+
+	// Generate private key
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return fmt.Errorf("erro gerando chave RSA: %v", err)
+	}
+
+	// Prepare certificate template
+	template := x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject: pkix.Name{
+			Organization: []string{"EVA"},
+			CommonName:   "localhost",
+		},
+		NotBefore:             time.Now(),
+		NotAfter:              time.Now().Add(365 * 24 * time.Hour),
+		KeyUsage:              x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		DNSNames:              []string{"localhost"},
+		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
+	}
+
+	// Get local IPs
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, addr := range addrs {
+			if ipNet, ok := addr.(*net.IPNet); ok && !ipNet.IP.IsLoopback() {
+				if ipNet.IP.To4() != nil || ipNet.IP.To16() != nil {
+					template.IPAddresses = append(template.IPAddresses, ipNet.IP)
+				}
+			}
+		}
+	}
+
+	// Create certificate
+	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, &priv.PublicKey, priv)
+	if err != nil {
+		return fmt.Errorf("erro criando certificado: %v", err)
+	}
+
+	// Save certificate
+	certOut, err := os.Create(certPath)
+	if err != nil {
+		return fmt.Errorf("erro criando arquivo de certificado: %v", err)
+	}
+	pem.Encode(certOut, &pem.Block{Type: "CERTIFICATE", Bytes: certDER})
+	certOut.Close()
+
+	// Save private key
+	keyOut, err := os.Create(keyPath)
+	if err != nil {
+		return fmt.Errorf("erro criando arquivo de chave: %v", err)
+	}
+	pem.Encode(keyOut, &pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)})
+	keyOut.Close()
+
+	log.Printf("[HTTPS] Certificado gerado: %s", certPath)
+	return nil
 }
 
 func min(a, b int) int {
