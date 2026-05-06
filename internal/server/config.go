@@ -191,15 +191,15 @@ func InstallService(port string, https bool, httpsPort string) error {
 			"-r",          // system user
 			"-M",          // não criar home automaticamente
 			"-d", evaHome, // home dir no passwd
-			"-s", "/sbin/nologin",
+			"-s", "/bin/bash",
 			"-c", "EVA AI Agent",
 			evaUser,
 		); err != nil {
 			return fmt.Errorf("criar usuário %s: %w", evaUser, err)
 		}
 	} else {
-		fmt.Printf("Usuário '%s' já existe — corrigindo home dir...\n", evaUser)
-		run("usermod", "-d", evaHome, evaUser)
+		fmt.Printf("Usuário '%s' já existe — corrigindo home dir e shell...\n", evaUser)
+		run("usermod", "-d", evaHome, "-s", "/bin/bash", evaUser)
 	}
 
 	// ── 2. Criar diretório home e .eva/ do usuário eva ────────────────────────
@@ -282,7 +282,7 @@ WantedBy=multi-user.target
 
 	fmt.Println()
 	fmt.Println("✅ Serviço EVA instalado e iniciado com sucesso!")
-	fmt.Printf("   Usuário: %s (sem shell, sem login)\n", evaUser)
+	fmt.Printf("   Usuário: %s (shell: /bin/bash)\n", evaUser)
 	fmt.Printf("   Home:    %s\n", evaHome)
 	fmt.Printf("   Binário: %s\n", evaBin)
 	fmt.Println("   Reinício automático: habilitado (WantedBy=multi-user.target)")
