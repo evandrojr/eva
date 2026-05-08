@@ -192,7 +192,7 @@ func (a *Agent) loadSession() {
 	// Sanitize: drop incomplete tool-call messages from older sessions
 	var cleaned []Message
 	for _, m := range a.messages {
-		if len(m.ToolCalls) > 0 && m.ToolCallID == "" {
+		if len(m.ToolCalls) > 0 && (m.ToolCallID == "" || m.ToolCallResult == "") {
 			continue
 		}
 		cleaned = append(cleaned, m)
@@ -222,7 +222,7 @@ func (a *Agent) messagesForRequest() []map[string]any {
 			msg["tool_calls"] = m.ToolCalls
 		}
 		result = append(result, msg)
-		if m.ToolCallID != "" && m.ToolCallResult != "" {
+		if m.ToolCallID != "" {
 			result = append(result, map[string]any{
 				"role":         "tool",
 				"tool_call_id": m.ToolCallID,
@@ -1161,7 +1161,7 @@ func (a *Agent) doWebSearch(query string) (string, error) {
 		}
 	}
 
-	searchURL := "https://www.google.com/search?q=" + strings.ReplaceAll(query, " ", "+")
+	searchURL := "https://www.bing.com/search?q=" + url.QueryEscape(query)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -1169,6 +1169,8 @@ func (a *Agent) doWebSearch(query string) (string, error) {
 	browserPath := "/usr/bin/google-chrome"
 	if _, err := os.Stat("/usr/bin/google-chrome-stable"); err == nil {
 		browserPath = "/usr/bin/google-chrome-stable"
+	} else if _, err := os.Stat("/usr/bin/chromium"); err == nil {
+		browserPath = "/usr/bin/chromium"
 	} else if _, err := os.Stat("/usr/bin/chromium-browser"); err == nil {
 		browserPath = "/usr/bin/chromium-browser"
 	}
@@ -1191,54 +1193,63 @@ func (a *Agent) doWebSearch(query string) (string, error) {
 	var resultHTML string
 	err := chromedp.Run(taskCtx,
 		chromedp.Navigate(searchURL),
-		chromedp.Sleep(2*time.Second),
+		chromedp.WaitReady("body"),
+		chromedp.Sleep(1*time.Second),
 		chromedp.OuterHTML("html", &resultHTML),
 	)
 	if err != nil {
 		return "", fmt.Errorf("chromedp execution failed (using %s): %w", browserPath, err)
 	}
 
-	var results []string
-	// Tenta capturar links de resultados de busca (padrão Google)
-	re := regexp.MustCompile(`<a href="/url\?q=(https?://[^&]+)&[^>]*>.*?<h3[^>]*>(.*?)</h3>`)
+	// Bing results: <li class="b_algo"><h2><a href="...">title</a></h2>
+	re := regexp.MustCompile(`(?is)<li[^>]*class="b_algo"[^>]*>.*?<h2[^>]*>.*?<a[^>]*href="(https?://[^"]+)"[^>]*>(.*?)</a>`)
 	matches := re.FindAllStringSubmatch(resultHTML, -1)
 
-	if len(matches) == 0 {
-		// Fallback para busca direta se a estrutura for diferente (ex: desktop mode)
-		re = regexp.MustCompile(`<a href="(https?://[^"]+)"[^>]*>.*?<h3[^>]*>(.*?)</h3>`)
-		matches = re.FindAllStringSubmatch(resultHTML, -1)
-	}
-
+	var sb strings.Builder
 	seen := make(map[string]bool)
-	for _, m := range matches {
-		if len(m) >= 3 {
-			url, _ := url.QueryUnescape(m[1])
-			title := cleanText(m[2])
-			if !strings.Contains(url, "google.com") && !seen[url] && len(results) < 5 {
-				seen[url] = true
-				results = append(results, fmt.Sprintf("%d. %s\n   %s\n\n", len(results)+1, title, url))
-			}
+	for i, m := range matches {
+		if i >= 5 {
+			break
 		}
+		if len(m) < 3 {
+			continue
+		}
+		url := m[1]
+		title := cleanText(m[2])
+		if title == "" || seen[url] {
+			continue
+		}
+		seen[url] = true
+		sb.WriteString(fmt.Sprintf("%d. %s\n   %s\n\n", i+1, title, url))
 	}
 
-	if len(results) == 0 {
-		// Última tentativa: capturar links genéricos se houver falha no título
-		re = regexp.MustCompile(`<a href="/url\?q=(https?://[^&]+)&`)
+	if sb.Len() == 0 {
+		// Fallback: generic titled links
+		re = regexp.MustCompile(`(?is)<a[^>]*href="(https?://[^"]+)"[^>]*>(.*?)</a>`)
 		matches = re.FindAllStringSubmatch(resultHTML, -1)
-		for _, m := range matches {
-			u, _ := url.QueryUnescape(m[1])
-			if !strings.Contains(u, "google.com") && !seen[u] && len(results) < 5 {
-				seen[u] = true
-				results = append(results, fmt.Sprintf("%d. %s\n\n", len(results)+1, u))
+		seen = make(map[string]bool)
+		for i, m := range matches {
+			if i >= 10 {
+				break
 			}
+			if len(m) < 3 {
+				continue
+			}
+			url := m[1]
+			title := cleanText(m[2])
+			if title == "" || seen[url] || strings.Contains(url, "bing.com") {
+				continue
+			}
+			seen[url] = true
+			sb.WriteString(fmt.Sprintf("%d. %s\n   %s\n\n", i+1, title, url))
 		}
 	}
 
-	if len(results) == 0 {
-		return "", fmt.Errorf("no results found (html length: %d)", len(resultHTML))
+	if sb.Len() == 0 {
+		return "", fmt.Errorf("no results found (html: %d bytes)", len(resultHTML))
 	}
 
-	return strings.Join(results, ""), nil
+	return sb.String(), nil
 }
 
 func cleanText(s string) string {
@@ -1298,6 +1309,8 @@ func (a *Agent) fetchWithBrowser(url string) string {
 	browserPath := "/usr/bin/google-chrome"
 	if _, err := os.Stat("/usr/bin/google-chrome-stable"); err == nil {
 		browserPath = "/usr/bin/google-chrome-stable"
+	} else if _, err := os.Stat("/usr/bin/chromium"); err == nil {
+		browserPath = "/usr/bin/chromium"
 	} else if _, err := os.Stat("/usr/bin/chromium-browser"); err == nil {
 		browserPath = "/usr/bin/chromium-browser"
 	}
@@ -1306,8 +1319,9 @@ func (a *Agent) fetchWithBrowser(url string) string {
 	browserOpts = append(browserOpts,
 		chromedp.ExecPath(browserPath),
 		chromedp.Headless,
-		chromedp.DisableGPU,
 		chromedp.NoSandbox,
+		chromedp.DisableGPU,
+		chromedp.Flag("disable-dev-shm-usage", true),
 		chromedp.Flag("disable-web-security", true),
 	)
 

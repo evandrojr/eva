@@ -997,9 +997,29 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			return fmt.Errorf("erro gerando certificado: %v", err)
 		}
 
-		log.Printf("EVA Web HTTPS https://localhost:%s (certificado auto-assinado)", httpsPort)
-		log.Printf("Aviso: Aceite o aviso de certificado no navegador")
-		return http.ListenAndServeTLS(host+":"+httpsPort, certPath, keyPath, nil)
+		cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+		if err != nil {
+			return fmt.Errorf("erro carregando certificado: %v", err)
+		}
+
+		ln, err := net.Listen("tcp", host+":"+httpsPort)
+		if err != nil {
+			return fmt.Errorf("erro ouvindo porta %s: %v", httpsPort, err)
+		}
+
+		tlsConfig := &tls.Config{Certificates: []tls.Certificate{cert}}
+		tlsLn := &tlsAwareListener{Listener: ln, tlsConfig: tlsConfig}
+
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.TLS == nil {
+				http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusMovedPermanently)
+				return
+			}
+			http.DefaultServeMux.ServeHTTP(w, r)
+		})
+
+		log.Printf("EVA Web HTTPS on https://localhost:%s , HTTP->HTTPS redirect on http://localhost:%s", httpsPort, httpsPort)
+		return http.Serve(tlsLn, handler)
 	}
 
 	log.Printf("EVA Web http://localhost:%s", port)
@@ -1071,6 +1091,49 @@ func generateSelfSignedCert(certPath, keyPath string) error {
 
 	log.Printf("[HTTPS] Certificado gerado: %s", certPath)
 	return nil
+}
+
+// bufferedConn wraps net.Conn to replay a previously-read byte.
+type bufferedConn struct {
+	net.Conn
+	buf []byte
+}
+
+func (c *bufferedConn) Read(b []byte) (int, error) {
+	if len(c.buf) > 0 {
+		n := copy(b, c.buf)
+		c.buf = c.buf[n:]
+		return n, nil
+	}
+	return c.Conn.Read(b)
+}
+
+// tlsAwareListener detects whether an incoming connection speaks TLS or plain
+// HTTP and wraps it accordingly, allowing both protocols on the same TCP port.
+type tlsAwareListener struct {
+	net.Listener
+	tlsConfig *tls.Config
+}
+
+func (l *tlsAwareListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+
+	buf := make([]byte, 1)
+	conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	_, err = conn.Read(buf)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	conn.SetReadDeadline(time.Time{})
+
+	if buf[0] == 0x16 { // TLS handshake record
+		return tls.Server(&bufferedConn{Conn: conn, buf: buf}, l.tlsConfig), nil
+	}
+	return &bufferedConn{Conn: conn, buf: buf}, nil
 }
 
 func min(a, b int) int {
