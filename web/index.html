@@ -96,6 +96,16 @@ body { font-family: system-ui; background: var(--bg); color: var(--text); min-he
 .conv-time { font-size: 11px; color: var(--text-muted); margin-bottom: 3px; }
 .conv-title { font-size: 13px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* ── Toast Notification ───────────────────────────────────── */
+.toast-container { position: fixed; bottom: 24px; right: 24px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; max-width: 400px; }
+.toast { background: var(--bg-1); border: 1px solid var(--accent); border-radius: 8px; padding: 12px 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.4); animation: toast-in 0.3s ease; cursor: pointer; font-size: 13px; }
+.toast:hover { border-color: var(--accent-hover); }
+.toast-title { font-weight: 600; color: var(--accent); margin-bottom: 4px; }
+.toast-msg { color: var(--text); word-break: break-word; max-height: 80px; overflow: hidden; }
+.toast-error .toast-title { color: #ff6b6b; }
+.toast-error { border-color: #ff6b6b; }
+@keyframes toast-in { from { transform: translateX(100px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+
 /* ── Conteúdo Principal ───────────────────────────────────── */
 .main { flex: 1; padding: 20px; overflow-y: auto; min-width: 0; }
 .container { max-width: 1000px; margin: 0 auto; }
@@ -281,6 +291,7 @@ button { padding: 12px 16px; font-size: 14px; }
                         <button class="tab" data-tab="workspace">Área de trabalho</button>
                         <button class="tab" data-tab="files">Arquivos</button>
                         <button class="tab" data-tab="terminal">Terminal</button>
+                        <button class="tab" data-tab="scheduler">Agendamento</button>
                         <button class="tab" data-tab="settings">Configurações</button>
                 </div>
                         
@@ -375,14 +386,47 @@ button { padding: 12px 16px; font-size: 14px; }
                                 <div id="terminal-container" style="display:none;height:calc(100vh - 160px);background:#000;border-radius:8px;padding:4px;"></div>
                         </div>
 
+                        <div id="scheduler-tab" class="hidden">
+                                <div class="settings-section">
+                                        <h3>Tarefas Agendadas</h3>
+                                        <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+                                                <input type="text" id="sched-name" placeholder="Nome" style="flex:1;min-width:120px;">
+                                                <input type="text" id="sched-schedule" placeholder="daily@09:00 | weekly@mon-09:00 | every@30" style="flex:2;min-width:180px;">
+                                                <input type="text" id="sched-task" placeholder="Prompt para Eva" style="flex:3;min-width:200px;">
+                                                <button id="sched-add-btn">Adicionar</button>
+                                        </div>
+                                        <p style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">
+                                                <b>Formatos:</b> <code>daily@HH:MM</code> todo dia ·
+                                                <code>weekly@ddd-HH:MM</code> semanal (mon/tue/wed/thu/fri/sat/sun) ·
+                                                <code>every@N</code> a cada N minutos ·
+                                                <code>every@Nh</code> a cada N horas
+                                        </p>
+                                        <div id="sched-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+                                        <div id="sched-running" style="font-size:13px;color:var(--text-muted);margin-top:8px;"></div>
+                                </div>
+                                <div class="settings-section" style="margin-top:16px;">
+                                        <h3>Histórico de Execuções</h3>
+                                        <div id="sched-history" style="max-height:300px;overflow-y:auto;background:var(--bg-1);border-radius:8px;padding:8px;font-size:12px;font-family:monospace;"></div>
+                                </div>
+                        </div>
+
                         <div id="settings-tab" class="hidden">
                                 <div class="settings-section">
                                         <h3>Modelo</h3>
                                         <input class="cmd" id="settings-model" placeholder="ex: deepseek-v4-flash, minimax-m2.5-free">
                                 </div>
                                 <div class="settings-section">
-                                        <h3>Gateway</h3>
-                                        <input type="text" id="settings-gateway" placeholder="http://localhost:1313/v1/chat/completions">
+                                        <h3>Conexão com a IA</h3>
+                                        <select id="settings-gateway-mode" style="width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg-1);color:var(--text);margin-bottom:8px;font-size:14px;">
+                                                <option value="gateway">Gateway (ex: LiteLLM local)</option>
+                                                <option value="direct">API direta (DeepSeek, OpenAI, etc.)</option>
+                                        </select>
+                                        <div id="gateway-url-group">
+                                                <input type="text" id="settings-gateway" placeholder="http://localhost:1313/v1/chat/completions" style="width:100%;">
+                                        </div>
+                                        <div id="direct-api-note" style="display:none;font-size:12px;color:var(--text-muted);padding:6px 0;">
+                                                A URL da API é derivada do modelo. Ex: deepseek-chat → <code>https://api.deepseek.com/v1/chat/completions</code>
+                                        </div>
                                 </div>
                                 <div class="settings-section">
                                         <h3>LLM API Key</h3>
@@ -429,6 +473,7 @@ button { padding: 12px 16px; font-size: 14px; }
                                                 <button id="tg-save-btn" class="btn-secondary">Salvar Config</button>
                                                 <button id="tg-start-btn">▶ Iniciar Bot</button>
                                                 <button id="tg-stop-btn" class="btn-danger">⏹ Parar Bot</button>
+                                                <button id="tg-test-btn" class="btn-secondary" title="Envia mensagem de teste">📨 Testar</button>
                                         </div>
                                 </div>
                         </div>
@@ -576,11 +621,13 @@ button { padding: 12px 16px; font-size: 14px; }
                                 document.getElementById('files-tab').classList.toggle('hidden', tab !== 'files');
                                 document.getElementById('workspace-tab').classList.toggle('hidden', tab !== 'workspace');
                                 document.getElementById('terminal-tab').classList.toggle('hidden', tab !== 'terminal');
+                                document.getElementById('scheduler-tab').classList.toggle('hidden', tab !== 'scheduler');
                                 document.getElementById('settings-tab').classList.toggle('hidden', tab !== 'settings');
                                 if (tab === 'files') loadFiles(currentPath);
                                 if (tab === 'workspace') loadWorkspaces();
                                 if (tab === 'settings') loadTelegramStatus();
                                 if (tab === 'terminal') initTerminal();
+                                if (tab === 'scheduler') loadScheduler();
                         });
                 });
                 
@@ -877,6 +924,12 @@ button { padding: 12px 16px; font-size: 14px; }
                 document.getElementById('refresh-btn').addEventListener('click', () => loadFiles(currentPath));
                 
                 // Configurações
+                function toggleGatewayMode() {
+                        const mode = document.getElementById('settings-gateway-mode').value;
+                        document.getElementById('gateway-url-group').style.display = mode === 'gateway' ? '' : 'none';
+                        document.getElementById('direct-api-note').style.display = mode === 'direct' ? '' : 'none';
+                }
+
                 async function loadServerConfig() {
                         try {
                                 const res = await fetch('/config');
@@ -888,6 +941,11 @@ button { padding: 12px 16px; font-size: 14px; }
                                                 localStorage.setItem('eva_'+k, cfg[k]);
                                         }
                                 });
+
+                                if (cfg.gateway_mode) {
+                                        document.getElementById('settings-gateway-mode').value = cfg.gateway_mode;
+                                }
+                                toggleGatewayMode();
 
                                 if (cfg.llm_api_key_masked) {
                                         document.getElementById('llm-key-masked').textContent = 'Chave: ' + cfg.llm_api_key_masked;
@@ -914,8 +972,11 @@ button { padding: 12px 16px; font-size: 14px; }
                         } catch(e) {}
                 }
                 
+                document.getElementById('settings-gateway-mode').addEventListener('change', toggleGatewayMode);
+
                 document.getElementById('save-settings-btn').addEventListener('click', () => {
                         const cfg = {};
+                        cfg.gateway_mode = document.getElementById('settings-gateway-mode').value;
                         ['model','gateway','firecrawl'].forEach(k => {
                                 const v = document.getElementById('settings-'+k).value;
                                 cfg[k] = v;
@@ -1268,6 +1329,18 @@ button { padding: 12px 16px; font-size: 14px; }
                         loadTelegramStatus();
                 });
 
+                document.getElementById('tg-test-btn').addEventListener('click', async () => {
+                        try {
+                                const res = await fetch('/telegram/test', { method: 'POST' });
+                                const data = await res.json();
+                                if (data.ok) {
+                                        alert('✅ Mensagem de teste enviada!');
+                                } else {
+                                        alert('❌ Erro: ' + (data.errors || []).join('\n'));
+                                }
+                        } catch(e) { alert('Erro: ' + e.message); }
+                });
+
                 // ── Terminal ─────────────────────────────────────────────────
                 let term = null;
                 let termWs = null;
@@ -1391,6 +1464,198 @@ button { padding: 12px 16px; font-size: 14px; }
                 if (currentSessionId) loadConversation(currentSessionId);
                 startLogs();
                 startGwLogs();
+
+                // ── Scheduler ───────────────────────────────────────────────
+                async function loadScheduler() {
+                        try {
+                                const [statusRes, histRes] = await Promise.all([
+                                        fetch('/scheduler/status'),
+                                        fetch('/scheduler/history'),
+                                ]);
+                                const data = await statusRes.json();
+                                const history = await histRes.json();
+                                const list = document.getElementById('sched-list');
+                                list.innerHTML = '';
+                                if (data.tasks) {
+                                        for (const task of data.tasks) renderSchedulerTask(task);
+                                }
+                                document.getElementById('sched-running').textContent =
+                                        data.running ? '✅ Scheduler ativo' : '⏸ Scheduler parado';
+
+                                const histEl = document.getElementById('sched-history');
+                                histEl.innerHTML = '';
+                                if (history && history.length > 0) {
+                                        for (const h of history.slice().reverse()) {
+                                                const d = document.createElement('div');
+                                                d.style.cssText = 'padding:4px 0;border-bottom:1px solid var(--border);';
+                                                const icon = h.error ? '❌' : '✅';
+                                                const ts = h.timestamp ? new Date(h.timestamp).toLocaleString('pt-BR') : '—';
+                                                d.textContent = `${icon} [${ts}] ${h.name}: ${h.error || h.result || '(vazio)'}`;
+                                                histEl.appendChild(d);
+                                        }
+                                } else {
+                                        histEl.innerHTML = '<div style="color:var(--text-muted);padding:8px;">Nenhuma execução ainda</div>';
+                                }
+                        } catch(e) {
+                                document.getElementById('sched-list').innerHTML = '<p style="color:var(--error);">Erro ao carregar tarefas</p>';
+                        }
+                }
+
+                function renderSchedulerTask(task) {
+                        const list = document.getElementById('sched-list');
+                        const div = document.createElement('div');
+                        div.className = 'sched-row';
+                        div.dataset.id = task.id;
+                        div.style.cssText = 'background:var(--bg-1);border-radius:8px;padding:10px 14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;';
+                        div.innerHTML = `
+                                <span style="font-weight:600;flex:1;min-width:100px;">${escapeHtml(task.name)}</span>
+                                <span style="font-size:12px;color:var(--text-muted);font-family:monospace;">${escapeHtml(task.schedule)}</span>
+                                <span style="font-size:12px;color:var(--text-dim);flex:2;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(task.task)}</span>
+                                <label style="display:flex;align-items:center;gap:4px;font-size:12px;cursor:pointer;">
+                                        <input type="checkbox" ${task.enabled ? 'checked' : ''} data-id="${escapeHtml(task.id)}" class="sched-toggle" style="accent-color:#00d4ff;">
+                                        Ativo
+                                </label>
+                                <span style="font-size:11px;color:var(--text-muted);">${task.next_run ? new Date(task.next_run).toLocaleString('pt-BR') : '—'}</span>
+                                <button class="sched-edit-btn" data-id="${escapeHtml(task.id)}" style="background:none;border:none;cursor:pointer;color:var(--accent);font-size:14px;padding:2px;" title="Editar">✏️</button>
+                                <button class="sched-del-btn" data-id="${escapeHtml(task.id)}" style="background:none;border:none;cursor:pointer;color:var(--error);font-size:16px;padding:2px;" title="Remover">✕</button>
+                        `;
+                        list.appendChild(div);
+                }
+
+                async function editSchedulerTask(id) {
+                        const res = await fetch('/scheduler/tasks');
+                        const data = await res.json();
+                        const tasks = Array.isArray(data) ? data : data.tasks || [];
+                        const task = tasks.find(t => t.id === id);
+                        if (!task) return;
+
+                        const row = document.querySelector(`.sched-row[data-id="${id}"]`);
+                        if (!row) return;
+                        const name = task.name, schedule = task.schedule, ttask = task.task;
+                        row.innerHTML = `
+                                <input type="text" class="sched-edit-name" value="${escapeHtml(name)}" placeholder="Nome" style="flex:1;min-width:100px;padding:4px 6px;border:1px solid var(--border);border-radius:4px;background:var(--bg-0);color:var(--text);font-size:13px;">
+                                <input type="text" class="sched-edit-schedule" value="${escapeHtml(schedule)}" placeholder="Schedule" style="flex:1;min-width:100px;padding:4px 6px;border:1px solid var(--border);border-radius:4px;background:var(--bg-0);color:var(--text);font-family:monospace;font-size:12px;">
+                                <input type="text" class="sched-edit-task" value="${escapeHtml(ttask)}" placeholder="Tarefa" style="flex:2;min-width:120px;padding:4px 6px;border:1px solid var(--border);border-radius:4px;background:var(--bg-0);color:var(--text);font-size:13px;">
+                                <button class="sched-save-btn" data-id="${id}" style="background:var(--accent);color:#000;border:none;border-radius:4px;padding:4px 10px;cursor:pointer;font-size:12px;font-weight:600;">Salvar</button>
+                                <button class="sched-cancel-btn" data-id="${id}" style="background:none;border:1px solid var(--border);border-radius:4px;padding:4px 10px;cursor:pointer;color:var(--text);font-size:12px;">Cancelar</button>
+                        `;
+                }
+
+                document.getElementById('sched-add-btn').addEventListener('click', async () => {
+                        const name = document.getElementById('sched-name').value.trim();
+                        const schedule = document.getElementById('sched-schedule').value.trim();
+                        const task = document.getElementById('sched-task').value.trim();
+                        if (!name || !schedule || !task) { alert('Preencha nome, schedule e tarefa'); return; }
+                        try {
+                                const res = await fetch('/scheduler/tasks', {
+                                        method: 'POST',
+                                        headers: {'Content-Type': 'application/json'},
+                                        body: JSON.stringify({name, schedule, task, enabled: true, tz_offset: new Date().getTimezoneOffset()}),
+                                });
+                                const data = await res.json();
+                                if (data.ok) {
+                                        document.getElementById('sched-name').value = '';
+                                        document.getElementById('sched-schedule').value = '';
+                                        document.getElementById('sched-task').value = '';
+                                        loadScheduler();
+                                }
+                        } catch(e) { alert('Erro ao adicionar: ' + e.message); }
+                });
+
+                document.getElementById('sched-list').addEventListener('click', async e => {
+                        if (e.target.classList.contains('sched-del-btn')) {
+                                const id = e.target.dataset.id;
+                                try {
+                                        const res = await fetch('/scheduler/tasks');
+                                        const data = await res.json();
+                                        const tasks = (Array.isArray(data) ? data : data.tasks || []).filter(t => t.id !== id);
+                                        await fetch('/scheduler/tasks', {
+                                                method: 'PUT',
+                                                headers: {'Content-Type': 'application/json'},
+                                                body: JSON.stringify(tasks),
+                                        });
+                                        loadScheduler();
+                                } catch(e) { alert('Erro ao remover: ' + e.message); }
+                        }
+                        if (e.target.classList.contains('sched-toggle')) {
+                                const id = e.target.dataset.id;
+                                const checked = e.target.checked;
+                                try {
+                                        const res = await fetch('/scheduler/tasks');
+                                        const data = await res.json();
+                                        const tasks = (Array.isArray(data) ? data : data.tasks || []).map(t => {
+                                                if (t.id === id) t.enabled = checked;
+                                                return t;
+                                        });
+                                        await fetch('/scheduler/tasks', {
+                                                method: 'PUT',
+                                                headers: {'Content-Type': 'application/json'},
+                                                body: JSON.stringify(tasks),
+                                        });
+                                } catch(e) { console.error(e); }
+                        }
+                        if (e.target.classList.contains('sched-edit-btn')) {
+                                editSchedulerTask(e.target.dataset.id);
+                        }
+                        if (e.target.classList.contains('sched-save-btn')) {
+                                const id = e.target.dataset.id;
+                                const row = document.querySelector(`.sched-row[data-id="${id}"]`);
+                                if (!row) return;
+                                const name = row.querySelector('.sched-edit-name').value.trim();
+                                const schedule = row.querySelector('.sched-edit-schedule').value.trim();
+                                const task = row.querySelector('.sched-edit-task').value.trim();
+                                if (!name || !schedule || !task) { alert('Preencha todos os campos'); return; }
+                                try {
+                                        const res = await fetch('/scheduler/tasks');
+                                        const data = await res.json();
+                                        const tasks = (Array.isArray(data) ? data : data.tasks || []).map(t => {
+                                                if (t.id === id) { t.name = name; t.schedule = schedule; t.task = task; }
+                                                return t;
+                                        });
+                                        await fetch('/scheduler/tasks', {
+                                                method: 'PUT',
+                                                headers: {'Content-Type': 'application/json'},
+                                                body: JSON.stringify(tasks),
+                                        });
+                                        loadScheduler();
+                                } catch(e) { alert('Erro ao salvar: ' + e.message); }
+                        }
+                        if (e.target.classList.contains('sched-cancel-btn')) {
+                                loadScheduler();
+                        }
+                });
+                // ── Scheduler Toast Polling ───────────────────────────────────
+                let schedLastTs = localStorage.getItem('schedLastTs') || '';
+
+                async function pollSchedulerResult() {
+                        try {
+                                const res = await fetch('/scheduler/last-result');
+                                const r = await res.json();
+                                if (r && r.timestamp && r.timestamp !== schedLastTs) {
+                                        schedLastTs = r.timestamp;
+                                        localStorage.setItem('schedLastTs', schedLastTs);
+                                        showSchedToast(r);
+                                }
+                        } catch(e) {}
+                }
+
+                function showSchedToast(r) {
+                        const container = document.getElementById('toast-container');
+                        const toast = document.createElement('div');
+                        toast.className = 'toast' + (r.error ? ' toast-error' : '');
+                        toast.innerHTML = `<div class="toast-title">${r.error ? '❌' : '✅'} Agendamento: ${escapeHtml(r.name)}</div><div class="toast-msg">${escapeHtml(r.error || r.result || '(sem resultado)')}</div>`;
+                        toast.onclick = () => {
+                                document.querySelector('.tab[data-tab="scheduler"]')?.click();
+                                toast.remove();
+                        };
+                        container.appendChild(toast);
+                        setTimeout(() => toast.remove(), 8000);
+                }
+
+                setInterval(pollSchedulerResult, 5000);
+                pollSchedulerResult();
         </script>
+
+        <div id="toast-container" class="toast-container"></div>
 </body>
 </html>

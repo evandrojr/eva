@@ -11,6 +11,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"math/big"
@@ -20,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +32,37 @@ import (
 )
 
 var tgBot *telegram.Bot
+
+// telegramMsgFn returns a function that sends a message via the Telegram bot.
+func telegramMsgFn() func(string) error {
+	return func(msg string) error {
+		if tgBot == nil || !tgBot.IsRunning() {
+			return fmt.Errorf("Telegram bot not running")
+		}
+		cfg := loadTelegramConfig()
+		var lastErr error
+		for _, uid := range cfg.AllowedUsers {
+			if err := tgBot.SendMessage(uid, msg); err != nil {
+				lastErr = err
+			}
+		}
+		return lastErr
+	}
+}
+
+// redactSensitive replaces known sensitive patterns (tokens, keys) with [REDACTED].
+func redactSensitive(s string) string {
+	// Telegram bot token: digits:digits-alphanum
+	re := regexp.MustCompile(`\b\d{8,10}:[\w\-]{30,45}\b`)
+	s = re.ReplaceAllString(s, "[REDACTED_TOKEN]")
+	// API keys: sk-...
+	re2 := regexp.MustCompile(`\bsk-[\w\-]{20,60}\b`)
+	s = re2.ReplaceAllString(s, "[REDACTED_API_KEY]")
+	// Firecrawl keys: fc-...
+	re3 := regexp.MustCompile(`\bfc-[\w\-]{20,60}\b`)
+	s = re3.ReplaceAllString(s, "[REDACTED_FC_KEY]")
+	return s
+}
 
 var sessions = make(map[string]*agent.Agent)
 var sessionMutex sync.Mutex
@@ -162,6 +195,7 @@ func Run(args []string, webFS embed.FS) error {
 		Verbose:            cfg.Verbose,
 		InsecureSkipVerify: cfg.InsecureSkipVerify,
 		FirecrawlKey:       cfg.FirecrawlKey,
+		OnTelegramMsg:      telegramMsgFn(),
 	})
 
 	if cfg.Interactive || cfg.Terminal {
@@ -555,6 +589,18 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-cache")
 
+		// Check gateway mode — skip logs for direct API connections
+		cfg := map[string]any{}
+		if home, _ := os.UserHomeDir(); home != "" {
+			if d, err := os.ReadFile(filepath.Join(home, ".eva", "config.json")); err == nil {
+				json.Unmarshal(d, &cfg)
+			}
+		}
+		if mode, _ := cfg["gateway_mode"].(string); mode == "direct" {
+			json.NewEncoder(w).Encode(map[string]any{"logs": []any{}, "mode": "direct"})
+			return
+		}
+
 		// Derive base URL from configured gateway (strip path, append /logs)
 		gwURL := r.URL.Query().Get("gateway")
 		if gwURL == "" {
@@ -658,9 +704,52 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 	registerWorkspaceHandlers()
 	registerTelegramHandlers()
 	tryStartTelegramBot()
+	registerSchedulerHandlers()
 	registerFileTransferHandlers()
 	registerCompactHandler()
 	registerTerminalHandlers()
+
+	// Auto-start scheduler
+	globalScheduler = NewScheduler()
+	globalScheduler.OnTaskResult = func(name, result string, err error) {
+		status := "✅"
+		redacted := redactSensitive(result)
+		var msg string
+		if err != nil {
+			status = "❌"
+			msg = fmt.Sprintf("❌ <b>Agendamento: %s</b>\n\nErro: %v", html.EscapeString(name), err)
+		} else {
+			msg = fmt.Sprintf("✅ <b>Agendamento: %s</b>\n\n<pre>%s</pre>", html.EscapeString(name), html.EscapeString(redacted))
+		}
+		log.Printf("[SCHEDULER] %s %s", status, name)
+
+		// Append to scheduler conversation
+		home, _ := os.UserHomeDir()
+		dir := filepath.Join(home, ".eva", "conversations")
+		os.MkdirAll(dir, 0755)
+		convPath := filepath.Join(dir, "scheduler.json")
+		var msgs []agent.Message
+		if data, err := os.ReadFile(convPath); err == nil {
+			json.Unmarshal(data, &msgs)
+		}
+		msgs = append(msgs, agent.Message{
+			Role:    "system",
+			Content: fmt.Sprintf("**[%s]** %s: %s", time.Now().Format("2006-01-02 15:04"), name, redacted),
+		})
+		data, _ := json.Marshal(msgs)
+		os.WriteFile(convPath, data, 0644)
+
+		// Send via Telegram if running
+		if tgBot != nil && tgBot.IsRunning() {
+			cfg := loadTelegramConfig()
+			for _, uid := range cfg.AllowedUsers {
+				if sendErr := tgBot.SendMessage(uid, msg); sendErr != nil {
+					log.Printf("[SCHEDULER] Telegram send error to %d: %v", uid, sendErr)
+				}
+			}
+		}
+	}
+	globalScheduler.Start()
 
 	http.HandleFunc("/files/", func(w http.ResponseWriter, r *http.Request) {
 		home, _ := os.UserHomeDir()
@@ -805,6 +894,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			PermInternet:       permInternet,
 			Verbose:            verbose,
 			InsecureSkipVerify: insecure,
+			OnTelegramMsg:      telegramMsgFn(),
 		}
 		if model != "" {
 			agCfg.Model = model
@@ -1434,14 +1524,15 @@ func telegramAgentFn() func(chatID int64, sessionID string, text string) string 
 
 	return func(chatID int64, sessionID string, text string) string {
 		agCfg := agent.Config{
-			Yes:          true,
-			PermRead:     true,
-			PermWrite:    true,
-			PermInternet: true,
-			Gateway:      gateway,
-			Model:        model,
-			APIKey:       apiKey,
-			FirecrawlKey: firecrawl,
+			Yes:           true,
+			PermRead:      true,
+			PermWrite:     true,
+			PermInternet:  true,
+			Gateway:       gateway,
+			Model:         model,
+			APIKey:        apiKey,
+			FirecrawlKey:  firecrawl,
+			OnTelegramMsg: telegramMsgFn(),
 		}
 		sessionMutex.Lock()
 		ag, ok := sessions[sessionID]
@@ -1597,6 +1688,31 @@ func registerTelegramHandlers() {
 			tgBot.Stop()
 		}
 		json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	})
+
+	// POST /telegram/test — send test message to allowed users
+	http.HandleFunc("/telegram/test", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != "POST" {
+			http.Error(w, "method not allowed", 405)
+			return
+		}
+		if tgBot == nil || !tgBot.IsRunning() {
+			http.Error(w, "bot not running", 400)
+			return
+		}
+		cfg := loadTelegramConfig()
+		errs := []string{}
+		for _, uid := range cfg.AllowedUsers {
+			if err := tgBot.SendMessage(uid, "🧪 Mensagem de teste do EVA — " + time.Now().Format("15:04:05")); err != nil {
+				errs = append(errs, fmt.Sprintf("user %d: %v", uid, err))
+			}
+		}
+		if len(errs) > 0 {
+			json.NewEncoder(w).Encode(map[string]any{"ok": false, "errors": errs})
+		} else {
+			json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		}
 	})
 }
 
