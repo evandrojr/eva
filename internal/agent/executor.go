@@ -133,6 +133,7 @@ type Agent struct {
 	cfg      Config
 	messages []Message
 	output   bytes.Buffer
+	browser  *BrowserManager
 }
 
 func New(cfg Config) *Agent {
@@ -245,6 +246,21 @@ Available tools:
 - websearch: Search the web. Example: {"query": "..."}
 - webfetch: Fetch a URL. Example: {"url": "https://..."}
 - execute: Run commands or manage files. Example: {"commands": [{"type": "bash", "command": "uname -a"}]}
+- browser_list_elements: List all interactive elements with CSS selectors. Call AFTER navigating to discover clickable elements.
+- browser_navigate: Navigate to a URL. Example: {"url":"https://example.com"}
+- browser_click: Click an element. Example: {"selector":"button#submit"}
+
+Browser workflow: navigate → list_elements (to discover selectors) → click/type/extract using the selectors from list_elements.
+- browser_type: Type into an input. Example: {"selector":"input#search","text":"query"}
+- browser_extract: Extract text or attribute from elements. Example: {"selector":"h1"} or {"selector":"a","attribute":"href"}
+- browser_html: Get page or element HTML. Example: {"selector":"div.main"}
+- browser_evaluate: Execute JavaScript. Example: {"expression":"document.title"}
+- browser_screenshot: Take screenshot. Example: {"full_page":true}
+- browser_select: Select option. Example: {"selector":"select#country","value":"BR"}
+- browser_wait: Wait for element. Example: {"selector":".result"}
+- browser_new_tab: Open new tab. Example: {"url":"https://example.com"}
+- browser_cookies: List or clear cookies. Example: {"action":"list"}
+- browser_scroll: Scroll page. Example: {"selector":"#footer"} or {"x":0,"y":500}
 
 File editing workflow: ALWAYS read_file first to get exact content, then use edit_file with a SMALL EXACT snippet as 'old' (just the line or a few lines to change, not the whole file). Never guess the content. Never rewrite the whole file.
 - read_file: {"type":"read_file","path":"file.txt"}
@@ -338,6 +354,193 @@ var tools = []map[string]any{
 					},
 				},
 				"required": []string{"commands"},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "browser_list_elements",
+			"description": "List all interactive elements (buttons, links, inputs) on the page with their CSS selectors. Call this FIRST after navigating to a page to discover what elements are available to click/type on.",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "browser_navigate",
+			"description": "Navigate to a URL in the browser. Example: {\"url\":\"https://example.com\",\"wait_selector\":\"\"}",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"url":           map[string]any{"type": "string", "description": "The URL to navigate to"},
+					"wait_selector": map[string]any{"type": "string", "description": "CSS selector to wait for before returning (optional)"},
+				},
+				"required": []string{"url"},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "browser_click",
+			"description": "Click an element in the browser page. Example: {\"selector\":\"button#submit\"}",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"selector": map[string]any{"type": "string", "description": "CSS selector of element to click"},
+				},
+				"required": []string{"selector"},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "browser_type",
+			"description": "Type text into an input field. Example: {\"selector\":\"input#search\",\"text\":\"hello\"}",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"selector":    map[string]any{"type": "string", "description": "CSS selector of input field"},
+					"text":        map[string]any{"type": "string", "description": "Text to type"},
+					"clear_first": map[string]any{"type": "boolean", "description": "Clear field before typing (default true)"},
+				},
+				"required": []string{"selector", "text"},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "browser_extract",
+			"description": "Extract text or attribute from elements. If attribute is set, extracts that attribute; otherwise extracts text. Example: {\"selector\":\"h1\"} or {\"selector\":\"a\",\"attribute\":\"href\"}",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"selector":  map[string]any{"type": "string", "description": "CSS selector of elements"},
+					"attribute": map[string]any{"type": "string", "description": "Attribute to extract (href, src, etc). If omitted, extracts text content"},
+				},
+				"required": []string{"selector"},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "browser_html",
+			"description": "Get HTML content of the page or a specific element. Example: {\"selector\":\"\"} or {\"selector\":\"div.main\"}",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"selector": map[string]any{"type": "string", "description": "CSS selector. If empty, returns full page HTML"},
+					"outer":    map[string]any{"type": "boolean", "description": "If true, returns outerHTML (default true)"},
+				},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "browser_evaluate",
+			"description": "Execute JavaScript in the browser page. Example: {\"expression\":\"document.title\"}",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"expression": map[string]any{"type": "string", "description": "JavaScript code to execute"},
+				},
+				"required": []string{"expression"},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "browser_screenshot",
+			"description": "Take a screenshot. Returns base64. Example: {\"full_page\":true}",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"selector":  map[string]any{"type": "string", "description": "CSS selector of element to screenshot. If empty, captures viewport"},
+					"full_page": map[string]any{"type": "boolean", "description": "Capture full page (default false)"},
+					"path":      map[string]any{"type": "string", "description": "Save to file path instead of returning base64 (optional)"},
+				},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "browser_select",
+			"description": "Select an option from a <select> element. Example: {\"selector\":\"select#country\",\"value\":\"BR\"}",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"selector": map[string]any{"type": "string", "description": "CSS selector of select element"},
+					"value":    map[string]any{"type": "string", "description": "Value of option to select"},
+					"label":    map[string]any{"type": "string", "description": "Visible label of option to select"},
+				},
+				"required": []string{"selector"},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "browser_wait",
+			"description": "Wait for an element to appear or disappear. Example: {\"selector\":\".result\",\"hidden\":false}",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"selector": map[string]any{"type": "string", "description": "CSS selector to wait for"},
+					"hidden":   map[string]any{"type": "boolean", "description": "Wait for element to disappear (default false)"},
+				},
+				"required": []string{"selector"},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "browser_new_tab",
+			"description": "Open a new browser tab. Example: {\"url\":\"https://example.com\"}",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"url": map[string]any{"type": "string", "description": "URL to open in the new tab (optional)"},
+				},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "browser_cookies",
+			"description": "List or clear browser cookies. Example: {\"action\":\"list\"} or {\"action\":\"clear\"}",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{"type": "string", "description": "\"list\" to read cookies or \"clear\" to delete them"},
+				},
+				"required": []string{"action"},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "browser_scroll",
+			"description": "Scroll the page to an element or by pixels. Example: {\"selector\":\"#footer\"} or {\"x\":0,\"y\":500}",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"selector": map[string]any{"type": "string", "description": "CSS selector to scroll into view"},
+					"x":        map[string]any{"type": "integer", "description": "Horizontal pixels to scroll"},
+					"y":        map[string]any{"type": "integer", "description": "Vertical pixels to scroll"},
+				},
 			},
 		},
 	},
@@ -745,6 +948,12 @@ func (a *Agent) handleResponse(data []byte, interactive, autoConfirm bool) (bool
 			})
 			return true, toolResult, nil
 		}
+
+		if strings.HasPrefix(fnName, "browser_") {
+			toolResult := a.handleBrowserCall(fnName, fn, tc0, interactive)
+			return true, toolResult, nil
+		}
+
 		var commands []Command
 		args := make(map[string]any)
 		
@@ -849,6 +1058,206 @@ func (a *Agent) handleResponse(data []byte, interactive, autoConfirm bool) (bool
 	}
 
 	return false, "", nil
+}
+
+func (a *Agent) handleBrowserCall(fnName string, fn map[string]any, tc0 map[string]any, interactive bool) string {
+	if !a.cfg.PermInternet {
+		toolResult := "Internet access not allowed"
+		a.writeOutput("\033[31m%s\033[0m\n", toolResult)
+		return toolResult
+	}
+
+	if a.browser == nil {
+		a.browser = &BrowserManager{}
+	}
+	ctx := context.Background()
+	if err := a.browser.ensureBrowser(ctx); err != nil {
+		toolResult := fmt.Sprintf("Browser error: %v", err)
+		a.writeOutput("\033[31m%s\033[0m\n", toolResult)
+		return toolResult
+	}
+
+	args := getBrowserArgs(fn)
+	var toolResult string
+	var err error
+
+	switch fnName {
+	case "browser_list_elements":
+		toolResult, err = a.browser.ListInteractiveElements()
+
+	case "browser_navigate":
+		url, _ := args["url"].(string)
+		waitSel, _ := args["wait_selector"].(string)
+		if url == "" {
+			toolResult = "Error: url is required"
+			break
+		}
+		toolResult, err = a.browser.Navigate(url, waitSel, 30*time.Second)
+
+	case "browser_click":
+		sel, _ := args["selector"].(string)
+		if sel == "" {
+			toolResult = "Error: selector is required"
+			break
+		}
+		err = a.browser.Click(sel, 0)
+
+	case "browser_type":
+		sel, _ := args["selector"].(string)
+		text, _ := args["text"].(string)
+		clearFirst := true
+		if v, ok := args["clear_first"]; ok {
+			clearFirst, _ = v.(bool)
+		}
+		if sel == "" || text == "" {
+			toolResult = "Error: selector and text are required"
+			break
+		}
+		err = a.browser.Type(sel, text, clearFirst)
+
+	case "browser_extract":
+		sel, _ := args["selector"].(string)
+		attr, _ := args["attribute"].(string)
+		if sel == "" {
+			toolResult = "Error: selector is required"
+			break
+		}
+		if attr != "" {
+			toolResult, err = a.browser.ExtractAttr(sel, attr)
+		} else {
+			toolResult, err = a.browser.ExtractText(sel)
+		}
+
+	case "browser_html":
+		sel, _ := args["selector"].(string)
+		outer := true
+		if v, ok := args["outer"]; ok {
+			outer, _ = v.(bool)
+		}
+		toolResult, err = a.browser.GetHTML(sel, outer)
+
+	case "browser_evaluate":
+		expr, _ := args["expression"].(string)
+		if expr == "" {
+			toolResult = "Error: expression is required"
+			break
+		}
+		toolResult, err = a.browser.Evaluate(expr)
+
+	case "browser_screenshot":
+		sel, _ := args["selector"].(string)
+		fullPage := false
+		if v, ok := args["full_page"]; ok {
+			fullPage, _ = v.(bool)
+		}
+		path, _ := args["path"].(string)
+		if path != "" {
+			toolResult, err = a.browser.ScreenshotToFile(sel, fullPage, path)
+		} else {
+			toolResult, err = a.browser.Screenshot(sel, fullPage)
+			if err == nil {
+				toolResult = "data:image/png;base64," + toolResult
+			}
+		}
+
+	case "browser_select":
+		sel, _ := args["selector"].(string)
+		value, _ := args["value"].(string)
+		label, _ := args["label"].(string)
+		if sel == "" {
+			toolResult = "Error: selector is required"
+			break
+		}
+		err = a.browser.SelectOption(sel, value, label)
+
+	case "browser_wait":
+		sel, _ := args["selector"].(string)
+		hidden := false
+		if v, ok := args["hidden"]; ok {
+			hidden, _ = v.(bool)
+		}
+		if sel == "" {
+			toolResult = "Error: selector is required"
+			break
+		}
+		if hidden {
+			err = a.browser.WaitHidden(sel)
+		} else {
+			err = a.browser.WaitVisible(sel)
+		}
+
+	case "browser_new_tab":
+		url, _ := args["url"].(string)
+		toolResult, err = a.browser.NewTab(url)
+
+	case "browser_cookies":
+		action, _ := args["action"].(string)
+		switch action {
+		case "list":
+			toolResult, err = a.browser.ListCookies()
+		case "clear":
+			err = a.browser.ClearCookies()
+			if err == nil {
+				toolResult = "Cookies cleared"
+			}
+		default:
+			toolResult = fmt.Sprintf("Error: unknown action %q", action)
+		}
+
+	case "browser_scroll":
+		sel, _ := args["selector"].(string)
+		if sel != "" {
+			err = a.browser.ScrollIntoView(sel)
+		} else {
+			x := 0
+			y := 0
+			if v, ok := args["x"]; ok {
+				if vv, ok := v.(float64); ok {
+					x = int(vv)
+				}
+			}
+			if v, ok := args["y"]; ok {
+				if vv, ok := v.(float64); ok {
+					y = int(vv)
+				}
+			}
+			if x == 0 && y == 0 {
+				toolResult = "Error: provide selector or (x,y) coordinates"
+				break
+			}
+			err = a.browser.ScrollBy(x, y)
+		}
+
+	default:
+		toolResult = fmt.Sprintf("Error: unknown browser tool %q", fnName)
+	}
+
+	if err != nil {
+		toolResult = fmt.Sprintf("Error: %v", err)
+	}
+
+	if toolResult != "" {
+		a.writeOutput("\033[36m%s\033[0m\n", toolResult)
+	} else {
+		a.writeOutput("\033[32m%s: OK\033[0m\n", fnName)
+		if toolResult == "" {
+			toolResult = fmt.Sprintf("%s executed successfully", fnName)
+		}
+	}
+
+	if interactive {
+		toolCallID := tc0["id"].(string)
+		argsStr, _ := fn["arguments"].(string)
+		a.messages = append(a.messages, Message{
+			Role:              "assistant",
+			ToolCalls:         []ToolCall{{ID: toolCallID, Type: "function", Function: ToolFunction{Name: fnName, Arguments: argsStr}}},
+			ToolCallID:        toolCallID,
+			ToolCallFunction: fnName,
+			ToolCallResult:    toolResult,
+		})
+	}
+
+	return toolResult
 }
 
 type Command struct {
@@ -1131,49 +1540,55 @@ func (a *Agent) doWebSearch(query string) (string, error) {
 			}
 			client := &http.Client{Timeout: 30 * time.Second, Transport: tr}
 			resp, err := client.Do(httpReq)
-			if err == nil {
+			if err != nil {
+				logEva("WARN", "firecrawl request failed: %v", err)
+			} else {
 				defer resp.Body.Close()
-				if resp.StatusCode == http.StatusOK {
-					body, _ := io.ReadAll(resp.Body)
+				body, _ := io.ReadAll(resp.Body)
+				if resp.StatusCode != http.StatusOK {
+					logEva("WARN", "firecrawl returned %d: %s", resp.StatusCode, string(body))
+				} else {
 					var result map[string]any
-					json.Unmarshal(body, &result)
-
-					var output string
-					if webData, ok := result["data"].(map[string]any); ok {
-						if data, ok := webData["web"].([]any); ok && len(data) > 0 {
-							for i, item := range data {
-								if i > 4 {
-									break
+					if err := json.Unmarshal(body, &result); err != nil {
+						logEva("WARN", "firecrawl bad JSON: %v", err)
+					} else {
+						var output string
+						if webData, ok := result["data"].(map[string]any); ok {
+							if data, ok := webData["web"].([]any); ok && len(data) > 0 {
+								for i, item := range data {
+									if i > 4 {
+										break
+									}
+									m := item.(map[string]any)
+									title, _ := m["title"].(string)
+									url, _ := m["url"].(string)
+									desc, _ := m["description"].(string)
+									output += fmt.Sprintf("%d. %s\n   %s\n   %s\n\n", i+1, cleanText(title), url, cleanText(desc))
 								}
-								m := item.(map[string]any)
-								title, _ := m["title"].(string)
-								url, _ := m["url"].(string)
-								desc, _ := m["description"].(string)
-								output += fmt.Sprintf("%d. %s\n   %s\n   %s\n\n", i+1, cleanText(title), url, cleanText(desc))
 							}
+							if output == "" {
+								logEva("WARN", "firecrawl returned no results in data.web")
+							}
+						} else {
+							logEva("WARN", "firecrawl unexpected response: %v", string(body))
 						}
-					}
-					if output != "" {
-						return output, nil
+						if output != "" {
+							return output, nil
+						}
 					}
 				}
 			}
 		}
 	}
 
+	browserPath := findBrowserPath()
+	if _, err := os.Stat(browserPath); os.IsNotExist(err) {
+		return "", fmt.Errorf("no browser binary found for fallback search (tried %s)", browserPath)
+	}
+
 	searchURL := "https://www.bing.com/search?q=" + url.QueryEscape(query)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-
-	// Procura por binários de browser disponíveis
-	browserPath := "/usr/bin/google-chrome"
-	if _, err := os.Stat("/usr/bin/google-chrome-stable"); err == nil {
-		browserPath = "/usr/bin/google-chrome-stable"
-	} else if _, err := os.Stat("/usr/bin/chromium"); err == nil {
-		browserPath = "/usr/bin/chromium"
-	} else if _, err := os.Stat("/usr/bin/chromium-browser"); err == nil {
-		browserPath = "/usr/bin/chromium-browser"
-	}
 
 	var browserOpts []chromedp.ExecAllocatorOption
 	browserOpts = append(browserOpts,
@@ -1262,7 +1677,7 @@ func cleanText(s string) string {
 	return strings.TrimSpace(s)
 }
 
-func (a *Agent) doWebFetch(url string) (string, error) {
+func (a *Agent) doWebFetch(fetchURL string) (string, error) {
 	if !a.cfg.PermInternet {
 		return "", fmt.Errorf("internet access not allowed")
 	}
@@ -1275,17 +1690,31 @@ func (a *Agent) doWebFetch(url string) (string, error) {
 		},
 	}
 	client := &http.Client{Timeout: 30 * time.Second, Transport: tr}
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequest("GET", fetchURL, nil)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.5")
 
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+		// Try browser fallback if HTTP fetch gets blocked
+		browserPath := findBrowserPath()
+		if _, statErr := os.Stat(browserPath); statErr == nil {
+			result := a.fetchWithBrowser(fetchURL)
+			if !strings.HasPrefix(result, "Error:") && !strings.HasPrefix(result, "Time not found") {
+				return result, nil
+			}
+		}
+		return "", fmt.Errorf("fetch failed: %d (browser fallback also failed)", resp.StatusCode)
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("fetch failed: %d", resp.StatusCode)
@@ -1301,19 +1730,11 @@ func (a *Agent) doWebFetch(url string) (string, error) {
 	return content, nil
 }
 
-func (a *Agent) fetchWithBrowser(url string) string {
+func (a *Agent) fetchWithBrowser(fetchURL string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	// Procura por binários de browser disponíveis
-	browserPath := "/usr/bin/google-chrome"
-	if _, err := os.Stat("/usr/bin/google-chrome-stable"); err == nil {
-		browserPath = "/usr/bin/google-chrome-stable"
-	} else if _, err := os.Stat("/usr/bin/chromium"); err == nil {
-		browserPath = "/usr/bin/chromium"
-	} else if _, err := os.Stat("/usr/bin/chromium-browser"); err == nil {
-		browserPath = "/usr/bin/chromium-browser"
-	}
+	browserPath := findBrowserPath()
 
 	var browserOpts []chromedp.ExecAllocatorOption
 	browserOpts = append(browserOpts,
@@ -1333,7 +1754,7 @@ func (a *Agent) fetchWithBrowser(url string) string {
 	var timeText string
 
 	err := chromedp.Run(ctx,
-		chromedp.Navigate(url),
+		chromedp.Navigate(fetchURL),
 		chromedp.Sleep(2*time.Second),
 		chromedp.OuterHTML(`html`, &htmlContent, chromedp.ByQuery),
 		chromedp.Text(`#ct`, &timeText, chromedp.ByID),
