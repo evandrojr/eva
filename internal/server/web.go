@@ -129,6 +129,18 @@ func Run(args []string, webFS embed.FS) error {
 					cfg.TerminalEnabled = v
 				}
 			}
+			if v, ok := tmp["gateway"].(string); ok && cfg.Gateway == "" {
+				cfg.Gateway = v
+			}
+			if v, ok := tmp["model"].(string); ok && cfg.Model == "" {
+				cfg.Model = v
+			}
+			if v, ok := tmp["llm_api_key"].(string); ok && cfg.APIKey == "" {
+				cfg.APIKey = v
+			}
+			if v, ok := tmp["firecrawl"].(string); ok && cfg.FirecrawlKey == "" {
+				cfg.FirecrawlKey = v
+			}
 		}
 	}
 
@@ -139,14 +151,17 @@ func Run(args []string, webFS embed.FS) error {
 
 	ag := agent.New(agent.Config{
 		Model:              cfg.Model,
+		Gateway:            cfg.Gateway,
 		APIKey:             apiKey,
 		Session:            cfg.Session,
 		Yes:                cfg.Yes,
+		PermRead:           true,
+		PermWrite:          true,
 		PermInternet:       cfg.PermInternet,
 		PermExec:           cfg.PermExec,
 		Verbose:            cfg.Verbose,
 		InsecureSkipVerify: cfg.InsecureSkipVerify,
-		FirecrawlKey:       os.Getenv("FIRECRAWL_API_KEY"),
+		FirecrawlKey:       cfg.FirecrawlKey,
 	})
 
 	if cfg.Interactive || cfg.Terminal {
@@ -642,6 +657,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 
 	registerWorkspaceHandlers()
 	registerTelegramHandlers()
+	tryStartTelegramBot()
 	registerFileTransferHandlers()
 	registerCompactHandler()
 	registerTerminalHandlers()
@@ -1402,7 +1418,66 @@ func registerFileTransferHandlers() {
 	})
 }
 
-// ─── Telegram ─────────────────────────────────────────────────────────────────
+// telegramAgentFn creates an agent function that reads saved config for gateway/model/api_key.
+func telegramAgentFn() func(chatID int64, sessionID string, text string) string {
+	// Load saved config once at startup
+	savedCfg := map[string]any{}
+	home, _ := os.UserHomeDir()
+	if cfgData, err := os.ReadFile(filepath.Join(home, ".eva", "config.json")); err == nil {
+		json.Unmarshal(cfgData, &savedCfg)
+	}
+
+	gateway, _ := savedCfg["gateway"].(string)
+	model, _ := savedCfg["model"].(string)
+	apiKey, _ := savedCfg["llm_api_key"].(string)
+	firecrawl, _ := savedCfg["firecrawl"].(string)
+
+	return func(chatID int64, sessionID string, text string) string {
+		agCfg := agent.Config{
+			Yes:          true,
+			PermRead:     true,
+			PermWrite:    true,
+			PermInternet: true,
+			Gateway:      gateway,
+			Model:        model,
+			APIKey:       apiKey,
+			FirecrawlKey: firecrawl,
+		}
+		sessionMutex.Lock()
+		ag, ok := sessions[sessionID]
+		if !ok {
+			ag = agent.New(agCfg)
+			sessions[sessionID] = ag
+		}
+		sessionMutex.Unlock()
+		if err := ag.Execute(text, false); err != nil {
+			return err.Error()
+		}
+		return ag.GetOutput()
+	}
+}
+
+// tryStartTelegramBot auto-starts the Telegram bot if configured.
+func tryStartTelegramBot() {
+	cfg := loadTelegramConfig()
+	if cfg.Token == "" {
+		return
+	}
+	agentFn := telegramAgentFn()
+	handler := telegram.NewCommandHandler(nil, cfg.AllowedUsers, agentFn, nil)
+	bot := telegram.New(cfg.Token, handler.Handle)
+	uname, err := bot.TestConnection()
+	if err != nil {
+		log.Printf("[TELEGRAM] Auto-start failed: %v", err)
+		return
+	}
+	if tgBot != nil && tgBot.IsRunning() {
+		tgBot.Stop()
+	}
+	tgBot = bot
+	bot.Start()
+	log.Printf("[TELEGRAM] Bot @%s started automatically", uname)
+}
 
 type telegramConfig struct {
 	Token        string  `json:"token"`
@@ -1494,21 +1569,7 @@ func registerTelegramHandlers() {
 			return
 		}
 
-		agentFn := func(chatID int64, sessionID string, text string) string {
-			agCfg := agent.Config{Yes: true, PermInternet: true}
-			sessionMutex.Lock()
-			ag, ok := sessions[sessionID]
-			if !ok {
-				ag = agent.New(agCfg)
-				sessions[sessionID] = ag
-			}
-			sessionMutex.Unlock()
-			if err := ag.Execute(text, false); err != nil {
-				return err.Error()
-			}
-			return ag.GetOutput()
-		}
-
+		agentFn := telegramAgentFn()
 		handler := telegram.NewCommandHandler(nil, cfg.AllowedUsers, agentFn, nil)
 		bot := telegram.New(cfg.Token, handler.Handle)
 

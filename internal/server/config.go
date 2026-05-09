@@ -18,6 +18,8 @@ type Config struct {
 	ExecuteFile        string
 	Model              string
 	APIKey             string
+	Gateway            string
+	FirecrawlKey       string
 	Interactive        bool
 	Terminal           bool
 	Web                bool
@@ -53,6 +55,7 @@ func ParseArgs(args []string) (Config, error) {
 	fs.StringVar(&cfg.Execute, "e", "", "Execute task as string")
 	fs.StringVar(&cfg.ExecuteFile, "ef", "", "Execute task from file")
 	fs.StringVar(&cfg.Model, "m", "", "Model to use")
+	fs.StringVar(&cfg.Gateway, "gateway", "", "LLM Gateway URL (e.g. https://api.deepseek.com/v1/chat/completions)")
 	fs.StringVar(&cfg.APIKey, "k", "", "LLM API Key")
 	fs.BoolVar(&cfg.Interactive, "i", false, "Interactive REPL mode")
 	fs.BoolVar(&cfg.Terminal, "basic_term", false, "Terminal compatibility mode (SSH/WSL)")
