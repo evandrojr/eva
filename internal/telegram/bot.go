@@ -138,12 +138,18 @@ func (b *Bot) processMessage(msg *TGMessage) {
 }
 
 func (b *Bot) sendMessage(chatID int64, text string) error {
-	_, err := b.apiCall("sendMessage", map[string]any{
-		"chat_id":    chatID,
-		"text":       text,
-		"parse_mode": "HTML",
-	})
-	return err
+	const maxLen = 4000
+	for _, part := range splitMessage(text, maxLen) {
+		_, err := b.apiCall("sendMessage", map[string]any{
+			"chat_id":    chatID,
+			"text":       part,
+			"parse_mode": "HTML",
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SendMessage sends a text message to a chat (exported for external notifications).
@@ -206,10 +212,15 @@ func splitMessage(text string, maxLen int) []string {
 			parts = append(parts, text)
 			break
 		}
-		// split at newline if possible
 		chunk := text[:maxLen]
+		// Prefer splitting at newline
 		if idx := strings.LastIndex(chunk, "\n"); idx > maxLen/2 {
 			chunk = text[:idx]
+		} else {
+			// Avoid breaking HTML entities (&amp; &lt; etc.)
+			if idx := strings.LastIndex(chunk, "&"); idx > maxLen/2 {
+				chunk = text[:idx]
+			}
 		}
 		parts = append(parts, chunk)
 		text = text[len(chunk):]

@@ -719,11 +719,11 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			status = "❌"
 			msg = fmt.Sprintf("❌ <b>Agendamento: %s</b>\n\nErro: %v", html.EscapeString(name), err)
 		} else {
-			msg = fmt.Sprintf("✅ <b>Agendamento: %s</b>\n\n<pre>%s</pre>", html.EscapeString(name), html.EscapeString(redacted))
+			msg = fmt.Sprintf("✅ <b>Agendamento: %s</b>\n\n%s", html.EscapeString(name), html.EscapeString(redacted))
 		}
 		log.Printf("[SCHEDULER] %s %s", status, name)
 
-		// Append to scheduler conversation
+		// Append to scheduler conversation (full result)
 		home, _ := os.UserHomeDir()
 		dir := filepath.Join(home, ".eva", "conversations")
 		os.MkdirAll(dir, 0755)

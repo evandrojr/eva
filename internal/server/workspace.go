@@ -155,9 +155,12 @@ func registerWorkspaceHandlers() {
 			}
 			cfg.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 			saveWorkspace(cfg)
-			// save memory
-			memPath := filepath.Join(workspaceDir(id), "memory.md")
-			os.WriteFile(memPath, []byte(body.Memory), 0644)
+			// save memory (only if provided — /workspace/file handles it otherwise)
+			if body.Memory != "" {
+				memPath := filepath.Join(workspaceDir(id), "memory.md")
+				os.MkdirAll(workspaceDir(id), 0755)
+				os.WriteFile(memPath, []byte(body.Memory), 0644)
+			}
 			json.NewEncoder(w).Encode(cfg)
 
 		case "DELETE":

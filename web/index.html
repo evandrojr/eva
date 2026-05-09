@@ -389,11 +389,13 @@ button { padding: 12px 16px; font-size: 14px; }
                         <div id="scheduler-tab" class="hidden">
                                 <div class="settings-section">
                                         <h3>Tarefas Agendadas</h3>
-                                        <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
-                                                <input type="text" id="sched-name" placeholder="Nome" style="flex:1;min-width:120px;">
-                                                <input type="text" id="sched-schedule" placeholder="daily@09:00 | weekly@mon-09:00 | every@30" style="flex:2;min-width:180px;">
-                                                <input type="text" id="sched-task" placeholder="Prompt para Eva" style="flex:3;min-width:200px;">
-                                                <button id="sched-add-btn">Adicionar</button>
+                                        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
+                                                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                                                        <input type="text" id="sched-name" placeholder="Nome" style="flex:1;min-width:120px;">
+                                                        <input type="text" id="sched-schedule" placeholder="daily@09:00 | weekly@mon-09:00 | every@30" style="flex:2;min-width:180px;">
+                                                        <button id="sched-add-btn">Adicionar</button>
+                                                </div>
+                                                <textarea id="sched-task" class="cmd" placeholder="Prompt para Eva..." rows="2" style="resize:vertical;min-height:44px;"></textarea>
                                         </div>
                                         <p style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">
                                                 <b>Formatos:</b> <code>daily@HH:MM</code> todo dia ·
@@ -1219,17 +1221,19 @@ button { padding: 12px 16px; font-size: 14px; }
                 document.getElementById('ws-file-save-btn').addEventListener('click', async () => {
                         const content = document.getElementById('ws-file-editor').value;
                         const allowOutside = document.getElementById('ws-allow-outside').checked;
-                        // Save file
-                        await fetch('/workspace/file?id=' + currentWsId + '&file=' + currentWsFile, {
-                                method: 'PUT', headers: {'Content-Type':'application/json'},
-                                body: JSON.stringify({ content })
-                        });
-                        // Save allow_outside_workspace setting
-                        await fetch('/workspace?id=' + currentWsId, {
-                                method: 'PUT', headers: {'Content-Type':'application/json'},
-                                body: JSON.stringify({ allow_outside_workspace: allowOutside })
-                        });
-                        alert('Salvo!');
+                        try {
+                                const r1 = await fetch('/workspace/file?id=' + currentWsId + '&file=' + currentWsFile, {
+                                        method: 'PUT', headers: {'Content-Type':'application/json'},
+                                        body: JSON.stringify({ content })
+                                });
+                                if (!r1.ok) { alert('Erro ao salvar arquivo: ' + await r1.text()); return; }
+                                const r2 = await fetch('/workspace?id=' + currentWsId, {
+                                        method: 'PUT', headers: {'Content-Type':'application/json'},
+                                        body: JSON.stringify({ allow_outside_workspace: allowOutside })
+                                });
+                                if (!r2.ok) { alert('Erro ao salvar config: ' + await r2.text()); return; }
+                                alert('Salvo!');
+                        } catch(e) { alert('Erro: ' + e.message); }
                 });
 
                 document.getElementById('ws-delete-btn').addEventListener('click', async () => {
@@ -1421,11 +1425,19 @@ button { padding: 12px 16px; font-size: 14px; }
 
                  // Auto-resize textarea
                  const cmdTextarea = document.querySelector('textarea[name="command"]');
-                 function autoResize() {
-                         cmdTextarea.style.height = 'auto';
-                         cmdTextarea.style.height = Math.min(cmdTextarea.scrollHeight, 200) + 'px';
-                 }
-                 cmdTextarea.addEventListener('input', autoResize);
+                  function autoResize() {
+                          cmdTextarea.style.height = 'auto';
+                          cmdTextarea.style.height = Math.min(cmdTextarea.scrollHeight, 200) + 'px';
+                  }
+                  cmdTextarea.addEventListener('input', autoResize);
+
+                  const schedTask = document.getElementById('sched-task');
+                  if (schedTask) {
+                          schedTask.addEventListener('input', () => {
+                                  schedTask.style.height = 'auto';
+                                  schedTask.style.height = Math.min(schedTask.scrollHeight, 200) + 'px';
+                          });
+                  }
 
                  // Handle Enter (submit) and Shift+Enter (new line)
                  cmdTextarea.addEventListener('keydown', e => {

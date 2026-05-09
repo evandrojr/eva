@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1589,16 +1590,17 @@ func (a *Agent) doWebSearch(query string, fresh bool) (string, error) {
 		apiKey = os.Getenv("FIRECRAWL_API_KEY")
 	}
 
-	if fresh {
-		goto fallback
-	}
-
+	// Try Firecrawl first if key is configured (regardless of fresh flag)
 	if apiKey != "" {
 		searchURL := "https://api.firecrawl.dev/v2/search"
-		jsonData, _ := json.Marshal(map[string]any{
+		payload := map[string]any{
 			"query": query,
 			"limit": 5,
-		})
+		}
+		if fresh {
+			payload["fresh"] = true
+		}
+		jsonData, _ := json.Marshal(payload)
 
 		httpReq, err := http.NewRequest("POST", searchURL, bytes.NewReader(jsonData))
 		if err == nil {
@@ -1614,21 +1616,15 @@ func (a *Agent) doWebSearch(query string, fresh bool) (string, error) {
 			}
 			client := &http.Client{Timeout: 30 * time.Second, Transport: tr}
 			resp, err := client.Do(httpReq)
-			if err != nil {
-				logEva("WARN", "firecrawl request failed: %v", err)
-			} else {
+			if err == nil {
 				defer resp.Body.Close()
 				body, _ := io.ReadAll(resp.Body)
-				if resp.StatusCode != http.StatusOK {
-					logEva("WARN", "firecrawl returned %d: %s", resp.StatusCode, string(body))
-				} else {
+				if resp.StatusCode == http.StatusOK {
 					var result map[string]any
-					if err := json.Unmarshal(body, &result); err != nil {
-						logEva("WARN", "firecrawl bad JSON: %v", err)
-					} else {
-						var output string
+					if json.Unmarshal(body, &result) == nil {
 						if webData, ok := result["data"].(map[string]any); ok {
-							if data, ok := webData["web"].([]any); ok && len(data) > 0 {
+							if data, ok := webData["web"].([]any); ok {
+								var output string
 								for i, item := range data {
 									if i > 4 {
 										break
@@ -1639,15 +1635,10 @@ func (a *Agent) doWebSearch(query string, fresh bool) (string, error) {
 									desc, _ := m["description"].(string)
 									output += fmt.Sprintf("%d. %s\n   %s\n   %s\n\n", i+1, cleanText(title), url, cleanText(desc))
 								}
+								if output != "" {
+									return output, nil
+								}
 							}
-							if output == "" {
-								logEva("WARN", "firecrawl returned no results in data.web")
-							}
-						} else {
-							logEva("WARN", "firecrawl unexpected response: %v", string(body))
-						}
-						if output != "" {
-							return output, nil
 						}
 					}
 				}
@@ -1655,10 +1646,13 @@ func (a *Agent) doWebSearch(query string, fresh bool) (string, error) {
 		}
 	}
 
-fallback:
+	if !fresh {
+		return "", fmt.Errorf("websearch requires a Firecrawl API key, or use fresh=true for browser-based search")
+	}
+
 	browserPath := findBrowserPath()
 	if _, err := os.Stat(browserPath); os.IsNotExist(err) {
-		return "", fmt.Errorf("no browser binary found for fallback search (tried %s)", browserPath)
+		return "", fmt.Errorf("no browser binary found for browser search (tried %s)", browserPath)
 	}
 
 	searchURL := "https://www.bing.com/search?q=" + url.QueryEscape(query)
@@ -1704,13 +1698,14 @@ fallback:
 		if len(m) < 3 {
 			continue
 		}
-		url := m[1]
+		rawURL := m[1]
 		title := cleanText(m[2])
-		if title == "" || seen[url] {
+		finalURL := unpackBingURL(rawURL)
+		if title == "" || seen[finalURL] {
 			continue
 		}
-		seen[url] = true
-		sb.WriteString(fmt.Sprintf("%d. %s\n   %s\n\n", i+1, title, url))
+		seen[finalURL] = true
+		sb.WriteString(fmt.Sprintf("%d. %s\n   %s\n\n", i+1, title, finalURL))
 	}
 
 	if sb.Len() == 0 {
@@ -1725,13 +1720,14 @@ fallback:
 			if len(m) < 3 {
 				continue
 			}
-			url := m[1]
+			rawURL := m[1]
 			title := cleanText(m[2])
-			if title == "" || seen[url] || strings.Contains(url, "bing.com") {
+			finalURL := unpackBingURL(rawURL)
+			if title == "" || seen[finalURL] || strings.Contains(finalURL, "bing.com") {
 				continue
 			}
-			seen[url] = true
-			sb.WriteString(fmt.Sprintf("%d. %s\n   %s\n\n", i+1, title, url))
+			seen[finalURL] = true
+			sb.WriteString(fmt.Sprintf("%d. %s\n   %s\n\n", i+1, title, finalURL))
 		}
 	}
 
@@ -1740,6 +1736,33 @@ fallback:
 	}
 
 	return sb.String(), nil
+}
+
+// unpackBingURL extracts the real URL from Bing tracking links like:
+// https://www.bing.com/ck/a?...&u=a1aHR0cHM6Ly9nMS5nbG9iby5jb20v&ntb=1
+func unpackBingURL(rawURL string) string {
+	if !strings.Contains(rawURL, "bing.com/ck/a") {
+		return rawURL
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	encoded := u.Query().Get("u")
+	if encoded == "" {
+		return rawURL
+	}
+	// Try base64 decode (standard and URL-safe variants)
+	for _, variant := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding, base64.RawStdEncoding, base64.RawURLEncoding} {
+		if decoded, err := variant.DecodeString(encoded); err == nil {
+			return string(decoded)
+		}
+	}
+	// Try URL decode as last resort
+	if decoded, err := url.QueryUnescape(encoded); err == nil && decoded != encoded {
+		return decoded
+	}
+	return rawURL
 }
 
 func cleanText(s string) string {
