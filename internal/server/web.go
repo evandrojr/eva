@@ -385,7 +385,6 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		}
 		if key, ok := cfg["firecrawl"].(string); ok && key != "" {
 			cfg["firecrawl_masked"] = telegram.MaskToken(key)
-			delete(cfg, "firecrawl")
 		}
 		json.NewEncoder(w).Encode(cfg)
 	})
@@ -422,6 +421,9 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			}
 			log.Printf("[CONFIG-SAVE] JSON recebido: %v", updates)
 			for k, v := range updates {
+				if s, ok := v.(string); ok && s == "" {
+					continue // não sobrescrever com vazio (preserva campo oculto)
+				}
 				cfg[k] = v
 			}
 		} else {
