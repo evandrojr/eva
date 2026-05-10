@@ -253,7 +253,7 @@ Use tools when needed. After getting tool results, give the user a clear final a
 
 Available tools:
 - get_time: Get current time. Example: {"city": "Salvador, Brazil"}
-- websearch: Search the web. Use "fresh": true for current/live results (news, weather, etc). Example: {"query": "...", "fresh": true}
+- websearch: Search the web. Firecrawl is the default engine (configure your API key in the Web UI for best results). Use "fresh": true for current/live results (news, weather, etc). When no Firecrawl key is configured, falls back to DuckDuckGo. Example: {"query": "...", "fresh": true}
 - webfetch: Fetch a URL. Example: {"url": "https://..."}
 - send_telegram: Send a message to your Telegram bot. The bot must be configured in the web interface. Example: {"message": "task completed"}
 - execute: Run commands or manage files. Example: {"commands": [{"type": "bash", "command": "uname -a"}]}
@@ -314,12 +314,12 @@ var tools = []map[string]any{
 		"type": "function",
 		"function": map[string]any{
 			"name":        "websearch",
-			"description": "Search the web for information",
+			"description": "Search the web for information. Uses Firecrawl by default (configure API key in Web UI). Falls back to DuckDuckGo if no key is set.",
 			"parameters": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"query": map[string]any{"type": "string", "description": "The search query"},
-					"fresh": map[string]any{"type": "boolean", "description": "If true, fetch live results instead of cached (slower but current)"},
+					"fresh": map[string]any{"type": "boolean", "description": "If true, fetch live results instead of cached. Always use true for news/current events."},
 				},
 				"required": []string{"query"},
 			},
@@ -1592,102 +1592,278 @@ func (a *Agent) doWebSearch(query string, fresh bool) (string, error) {
 
 	// Try Firecrawl first if key is configured (regardless of fresh flag)
 	if apiKey != "" {
-		searchURL := "https://api.firecrawl.dev/v2/search"
-		payload := map[string]any{
-			"query": query,
-			"limit": 5,
-		}
-		if fresh {
-			payload["fresh"] = true
-		}
-		jsonData, _ := json.Marshal(payload)
-
-		httpReq, err := http.NewRequest("POST", searchURL, bytes.NewReader(jsonData))
-		if err == nil {
-			httpReq.Header.Set("Content-Type", "application/json")
-			httpReq.Header.Set("Authorization", "Bearer "+apiKey)
-
-			tr := &http.Transport{
-				TLSClientConfig: &tls.Config{
-					InsecureSkipVerify:       a.cfg.InsecureSkipVerify,
-					MinVersion:               tls.VersionTLS12,
-					PreferServerCipherSuites: true,
-				},
-			}
-			client := &http.Client{Timeout: 30 * time.Second, Transport: tr}
-			resp, err := client.Do(httpReq)
-			if err == nil {
-				defer resp.Body.Close()
-				body, _ := io.ReadAll(resp.Body)
-				if resp.StatusCode == http.StatusOK {
-					var result map[string]any
-					if json.Unmarshal(body, &result) == nil {
-						if webData, ok := result["data"].(map[string]any); ok {
-							if data, ok := webData["web"].([]any); ok {
-								var output string
-								for i, item := range data {
-									if i > 4 {
-										break
-									}
-									m := item.(map[string]any)
-									title, _ := m["title"].(string)
-									url, _ := m["url"].(string)
-									desc, _ := m["description"].(string)
-									output += fmt.Sprintf("%d. %s\n   %s\n   %s\n\n", i+1, cleanText(title), url, cleanText(desc))
-								}
-								if output != "" {
-									return output, nil
-								}
-							}
-						}
-					}
-				}
-			}
+		if output, err := a.firecrawlSearch(apiKey, query, fresh); err == nil && output != "" {
+			return output, nil
 		}
 	}
 
-	if !fresh {
-		return "", fmt.Errorf("websearch requires a Firecrawl API key, or use fresh=true for browser-based search")
+	// Fallback: DuckDuckGo HTML search (no API key or browser needed)
+	return ddgSearch(query)
+}
+
+func (a *Agent) firecrawlSearch(apiKey, query string, fresh bool) (string, error) {
+	// Try v1 API first
+	searchURL := "https://api.firecrawl.dev/v1/search"
+	payload := map[string]any{
+		"query": query,
+		"limit": 5,
 	}
-
-	browserPath := findBrowserPath()
-	if _, err := os.Stat(browserPath); os.IsNotExist(err) {
-		return "", fmt.Errorf("no browser binary found for browser search (tried %s)", browserPath)
+	if fresh {
+		payload["fresh"] = true
 	}
+	jsonData, _ := json.Marshal(payload)
 
-	searchURL := "https://www.bing.com/search?q=" + url.QueryEscape(query)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	tr := &http.Transport{
+		TLSClientConfig: &tls.Config{
+			InsecureSkipVerify:       a.cfg.InsecureSkipVerify,
+			MinVersion:               tls.VersionTLS12,
+			PreferServerCipherSuites: true,
+		},
+	}
+	client := &http.Client{Timeout: 30 * time.Second, Transport: tr}
 
-	var browserOpts []chromedp.ExecAllocatorOption
-	browserOpts = append(browserOpts,
-		chromedp.ExecPath(browserPath),
-		chromedp.Headless,
-		chromedp.NoSandbox,
-		chromedp.DisableGPU,
-		chromedp.Flag("disable-dev-shm-usage", true),
-		chromedp.Flag("disable-web-security", true),
-	)
-
-	allocCtx, allocCancel := chromedp.NewExecAllocator(ctx, browserOpts...)
-	defer allocCancel()
-	taskCtx, taskCancel := chromedp.NewContext(allocCtx)
-	defer taskCancel()
-
-	var resultHTML string
-	err := chromedp.Run(taskCtx,
-		chromedp.Navigate(searchURL),
-		chromedp.WaitReady("body"),
-		chromedp.Sleep(1*time.Second),
-		chromedp.OuterHTML("html", &resultHTML),
-	)
+	httpReq, err := http.NewRequest("POST", searchURL, bytes.NewReader(jsonData))
 	if err != nil {
-		return "", fmt.Errorf("chromedp execution failed (using %s): %w", browserPath, err)
+		return "", err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode == http.StatusOK {
+		if out := parseFirecrawlV1(body); out != "" {
+			return out, nil
+		}
+		// Fallback to v2 format if v1 parsing gave nothing
+		if out := parseFirecrawlV2(body); out != "" {
+			return out, nil
+		}
 	}
 
-	// Bing results: <li class="b_algo"><h2><a href="...">title</a></h2>
+	// Try legacy v2 endpoint as last resort
+	searchURL = "https://api.firecrawl.dev/v2/search"
+	jsonData, _ = json.Marshal(payload)
+	httpReq2, err := http.NewRequest("POST", searchURL, bytes.NewReader(jsonData))
+	if err != nil {
+		return "", err
+	}
+	httpReq2.Header.Set("Content-Type", "application/json")
+	httpReq2.Header.Set("Authorization", "Bearer "+apiKey)
+
+	resp2, err := client.Do(httpReq2)
+	if err != nil {
+		return "", err
+	}
+	defer resp2.Body.Close()
+	body2, _ := io.ReadAll(resp2.Body)
+
+	if resp2.StatusCode == http.StatusOK {
+		if out := parseFirecrawlV1(body2); out != "" {
+			return out, nil
+		}
+		if out := parseFirecrawlV2(body2); out != "" {
+			return out, nil
+		}
+	}
+
+	return "", fmt.Errorf("no results from Firecrawl")
+}
+
+func parseFirecrawlV1(body []byte) string {
+	// v1 format: {"success":true,"data":[{"title":"...","url":"...","description":"..."}]}
+	var result map[string]any
+	if json.Unmarshal(body, &result) != nil {
+		return ""
+	}
+	data, ok := result["data"].([]any)
+	if !ok {
+		return ""
+	}
+	var output string
+	for i, item := range data {
+		if i >= 5 {
+			break
+		}
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		title, _ := m["title"].(string)
+		url, _ := m["url"].(string)
+		desc, _ := m["description"].(string)
+		if title == "" && url == "" {
+			continue
+		}
+		output += fmt.Sprintf("%d. %s\n   %s\n", i+1, cleanText(title), url)
+		if desc != "" {
+			output += fmt.Sprintf("   %s\n", cleanText(desc))
+		}
+		output += "\n"
+	}
+	return output
+}
+
+func parseFirecrawlV2(body []byte) string {
+	// Legacy v2 format: {"data":{"web":[{"title":"...","url":"...","description":"..."}]}}
+	var result map[string]any
+	if json.Unmarshal(body, &result) != nil {
+		return ""
+	}
+	webData, ok := result["data"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	data, ok := webData["web"].([]any)
+	if !ok {
+		return ""
+	}
+	var output string
+	for i, item := range data {
+		if i >= 5 {
+			break
+		}
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		title, _ := m["title"].(string)
+		url, _ := m["url"].(string)
+		desc, _ := m["description"].(string)
+		if title == "" && url == "" {
+			continue
+		}
+		output += fmt.Sprintf("%d. %s\n   %s\n", i+1, cleanText(title), url)
+		if desc != "" {
+			output += fmt.Sprintf("   %s\n", cleanText(desc))
+		}
+		output += "\n"
+	}
+	return output
+}
+
+// ddgSearch performs a search via DuckDuckGo's HTML endpoint.
+// It returns clean results without needing any API key or browser.
+func ddgSearch(query string) (string, error) {
+	searchURL := "https://html.duckduckgo.com/html/?q=" + url.QueryEscape(query)
+
+	req, err := http.NewRequest("GET", searchURL, nil)
+	if err != nil {
+		return "", fmt.Errorf("ddg request creation failed: %w", err)
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("ddg request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	// DuckDuckGo HTML results:
+	// <a class="result__a" href="...">Title</a>
+	// <a class="result__snippet" href="...">Description</a>
+	resultRe := regexp.MustCompile(`(?is)<a[^>]*class="result__a"[^>]*href="(.*?)"[^>]*>(.*?)</a>`)
+	snippetRe := regexp.MustCompile(`(?is)<a[^>]*class="result__snippet"[^>]*>(.*?)</a>`)
+
+	urlMatches := resultRe.FindAllStringSubmatch(string(body), -1)
+	snippetMatches := snippetRe.FindAllStringSubmatch(string(body), -1)
+
+	var sb strings.Builder
+	seen := make(map[string]bool)
+	maxResults := 5
+	if len(snippetMatches) < maxResults {
+		maxResults = len(snippetMatches)
+	}
+	if len(urlMatches) < maxResults {
+		maxResults = len(urlMatches)
+	}
+
+	for i := 0; i < maxResults; i++ {
+		if len(urlMatches[i]) < 3 {
+			continue
+		}
+		rawURL := unpackDDGURL(urlMatches[i][1])
+		title := cleanText(urlMatches[i][2])
+		if title == "" || seen[rawURL] {
+			continue
+		}
+		seen[rawURL] = true
+
+		desc := ""
+		if i < len(snippetMatches) && len(snippetMatches[i]) > 1 {
+			desc = cleanText(snippetMatches[i][1])
+		}
+
+		sb.WriteString(fmt.Sprintf("%d. %s\n   %s\n", i+1, title, rawURL))
+		if desc != "" {
+			sb.WriteString(fmt.Sprintf("   %s\n", desc))
+		}
+		sb.WriteString("\n")
+	}
+
+	if sb.Len() == 0 {
+		return bingHTTPSearch(query)
+	}
+
+	return sb.String(), nil
+}
+
+// unpackDDGURL extracts the real URL from DuckDuckGo redirect links.
+// DDG uses: //duckduckgo.com/l/?uddg=<url-encoded-url>&rut=...
+func unpackDDGURL(rawURL string) string {
+	if !strings.Contains(rawURL, "duckduckgo.com/l/") {
+		return rawURL
+	}
+	// Handle protocol-relative URLs
+	if strings.HasPrefix(rawURL, "//") {
+		rawURL = "https:" + rawURL
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	encoded := u.Query().Get("uddg")
+	if encoded == "" {
+		return rawURL
+	}
+	if decoded, err := url.QueryUnescape(encoded); err == nil {
+		return decoded
+	}
+	return rawURL
+}
+
+// bingHTTPSearch performs a search via Bing's standard web results (no JS needed for the basic page).
+func bingHTTPSearch(query string) (string, error) {
+	searchURL := "https://www.bing.com/search?q=" + url.QueryEscape(query) + "&count=10"
+
+	req, err := http.NewRequest("GET", searchURL, nil)
+	if err != nil {
+		return "", fmt.Errorf("bing request creation failed: %w", err)
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("bing request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+	html := string(body)
+
+	// Bing organic results via HTML (works without JS)
 	re := regexp.MustCompile(`(?is)<li[^>]*class="b_algo"[^>]*>.*?<h2[^>]*>.*?<a[^>]*href="(https?://[^"]+)"[^>]*>(.*?)</a>`)
-	matches := re.FindAllStringSubmatch(resultHTML, -1)
+	matches := re.FindAllStringSubmatch(html, -1)
 
 	var sb strings.Builder
 	seen := make(map[string]bool)
@@ -1709,30 +1885,7 @@ func (a *Agent) doWebSearch(query string, fresh bool) (string, error) {
 	}
 
 	if sb.Len() == 0 {
-		// Fallback: generic titled links
-		re = regexp.MustCompile(`(?is)<a[^>]*href="(https?://[^"]+)"[^>]*>(.*?)</a>`)
-		matches = re.FindAllStringSubmatch(resultHTML, -1)
-		seen = make(map[string]bool)
-		for i, m := range matches {
-			if i >= 10 {
-				break
-			}
-			if len(m) < 3 {
-				continue
-			}
-			rawURL := m[1]
-			title := cleanText(m[2])
-			finalURL := unpackBingURL(rawURL)
-			if title == "" || seen[finalURL] || strings.Contains(finalURL, "bing.com") {
-				continue
-			}
-			seen[finalURL] = true
-			sb.WriteString(fmt.Sprintf("%d. %s\n   %s\n\n", i+1, title, finalURL))
-		}
-	}
-
-	if sb.Len() == 0 {
-		return "", fmt.Errorf("no results found (html: %d bytes)", len(resultHTML))
+		return "", fmt.Errorf("no search results found from any provider. Configure a Firecrawl API key in the web interface for better results")
 	}
 
 	return sb.String(), nil

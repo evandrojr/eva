@@ -274,16 +274,10 @@ button { padding: 12px 16px; font-size: 14px; }
                 <h2>EVA</h2>
                 <button id="new-chat-btn">+ Nova Conversa</button>
 				<button id="theme-toggle-btn" title="Alternar tema claro/escuro">🌙</button>
-                <div style="margin-top:8px;">
-                        <select id="workspace-select" style="width:100%;padding:8px 10px;background:var(--bg-2);border:1px solid var(--border-2);color:var(--text);border-radius:8px;font-size:13px;cursor:pointer;">
-                                <option value="">— Sem área de trabalho —</option>
-                        </select>
-                </div>
-                <div style="margin-top:8px;">
-                        <select id="conv-ws-filter" style="width:100%;padding:6px 8px;background:var(--bg-2);border:1px solid var(--border-2);color:var(--text);border-radius:8px;font-size:12px;cursor:pointer;">
-                                <option value="">— Todas conversas —</option>
-                        </select>
-                </div>
+                <div style="font-size:11px;color:var(--text-muted);margin-top:12px;margin-bottom:4px;padding-left:2px;">Área de trabalho</div>
+                <select id="workspace-select" style="width:100%;padding:8px 10px;background:var(--bg-2);border:1px solid var(--border-2);color:var(--text);border-radius:8px;font-size:13px;cursor:pointer;">
+                        <option value="">Comum</option>
+                </select>
                 <div class="conversations" id="conversations-list"></div>
         </div>
         
@@ -513,8 +507,7 @@ button { padding: 12px 16px; font-size: 14px; }
                 // Carrega conversas do servidor
                 async function loadConversations() {
                         try {
-                                const filterWS = document.getElementById('conv-ws-filter').value;
-                                const url = filterWS ? '/conversations?workspace_id=' + encodeURIComponent(filterWS) : '/conversations';
+                                const url = currentWorkspaceId ? '/conversations?workspace_id=' + encodeURIComponent(currentWorkspaceId) : '/conversations';
                                 const res = await fetch(url);
                                 conversations = await res.json();
                                 const list = document.getElementById('conversations-list');
@@ -1163,28 +1156,14 @@ button { padding: 12px 16px; font-size: 14px; }
                 });
 
                 // ── Workspace ────────────────────────────────────────────────
-                function populateWSFilter(workspaces) {
-                        const filter = document.getElementById('conv-ws-filter');
-                        const prev = filter.value;
-                        filter.innerHTML = '<option value="">— Todas conversas —</option>';
-                        workspaces.forEach(w => {
-                                const opt = document.createElement('option');
-                                opt.value = w.id;
-                                opt.textContent = w.name;
-                                filter.appendChild(opt);
-                        });
-                        if (prev) filter.value = prev;
-                }
-
                 async function loadWorkspaces() {
                         try {
                                 const res = await fetch('/workspaces');
                                 workspaces = await res.json();
-                                populateWSFilter(workspaces);
                                 // Update sidebar select
                                 const sel = document.getElementById('workspace-select');
                                 const prev = sel.value;
-                                sel.innerHTML = '<option value="">— Sem workspace —</option>';
+                                sel.innerHTML = '<option value="">Comum</option>';
                                 workspaces.forEach(w => {
                                         const opt = document.createElement('option');
                                         opt.value = w.id;
@@ -1209,9 +1188,6 @@ button { padding: 12px 16px; font-size: 14px; }
                 document.getElementById('workspace-select').addEventListener('change', e => {
                         currentWorkspaceId = e.target.value;
                         localStorage.setItem('eva_current_workspace', currentWorkspaceId);
-                });
-
-                document.getElementById('conv-ws-filter').addEventListener('change', () => {
                         loadConversations();
                 });
 
