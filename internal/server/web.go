@@ -11,7 +11,6 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
-	"html"
 	"io"
 	"log"
 	"math/big"
@@ -277,12 +276,23 @@ func isAllowedPath(absPath string, allowedDirs []string) bool {
 	return false
 }
 
-func saveConversation(sessionID string, ag *agent.Agent) {
+type conversationEnvelope struct {
+	WorkspaceID   string           `json:"workspace_id,omitempty"`
+	WorkspaceName string           `json:"workspace_name,omitempty"`
+	Messages      []agent.Message  `json:"messages"`
+}
+
+func saveConversation(sessionID, workspaceID, workspaceName string, ag *agent.Agent) {
 	home, _ := os.UserHomeDir()
 	dir := filepath.Join(home, ".eva", "conversations")
 	os.MkdirAll(dir, 0755)
 	path := filepath.Join(dir, sessionID+".json")
-	data, _ := json.Marshal(ag.GetMessages())
+	env := conversationEnvelope{
+		WorkspaceID:   workspaceID,
+		WorkspaceName: workspaceName,
+		Messages:      ag.GetMessages(),
+	}
+	data, _ := json.Marshal(env)
 	os.WriteFile(path, data, 0644)
 }
 
@@ -455,6 +465,8 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			return
 		}
 
+		filterWS := r.URL.Query().Get("workspace_id")
+
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			json.NewEncoder(w).Encode([]map[string]any{})
@@ -462,31 +474,55 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		}
 		var convs []map[string]any
 		for _, e := range entries {
-			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") && e.Name() != "scheduler.json" {
 				id := strings.TrimSuffix(e.Name(), ".json")
 				info, _ := e.Info()
 				title := id[:min(16, len(id))] + "..."
+				wsID := ""
+				wsName := ""
+
 				if data, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil {
-					var msgs []map[string]any
-					if json.Unmarshal(data, &msgs) == nil {
-						for _, m := range msgs {
-							if m["role"] == "user" {
-								if c, ok := m["content"].(string); ok && c != "" {
-									if len(c) > 50 {
-										title = c[:50] + "..."
-									} else {
-										title = c
-									}
+					// Try envelope format first, fallback to bare array
+					var env conversationEnvelope
+					if json.Unmarshal(data, &env) == nil && env.Messages != nil {
+						wsID = env.WorkspaceID
+						wsName = env.WorkspaceName
+						for _, m := range env.Messages {
+							if m.Role == "user" {
+								if c := strings.TrimSpace(m.Content); c != "" {
+									title = c
 									break
+								}
+							}
+						}
+					} else {
+						var msgs []map[string]any
+						if json.Unmarshal(data, &msgs) == nil {
+							for _, m := range msgs {
+								if m["role"] == "user" {
+									if c, ok := m["content"].(string); ok && c != "" {
+										title = c
+										break
+									}
 								}
 							}
 						}
 					}
 				}
+				if len(title) > 50 {
+					title = title[:50] + "..."
+				}
+
+				if filterWS != "" && wsID != filterWS {
+					continue
+				}
+
 				convs = append(convs, map[string]any{
-					"id":    id,
-					"time":  info.ModTime().Format("02/01 15:04"),
-					"title": title,
+					"id":             id,
+					"time":           info.ModTime().Format("02/01 15:04"),
+					"title":          title,
+					"workspace_id":   wsID,
+					"workspace_name": wsName,
 				})
 			}
 		}
@@ -507,6 +543,14 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			http.Error(w, "not found", 404)
 			return
 		}
+		// Try envelope format first
+		var env conversationEnvelope
+		if json.Unmarshal(data, &env) == nil && env.Messages != nil {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(env.Messages)
+			return
+		}
+		// Fallback to bare array
 		var msgs []agent.Message
 		json.Unmarshal(data, &msgs)
 		w.Header().Set("Content-Type", "application/json")
@@ -717,9 +761,9 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		var msg string
 		if err != nil {
 			status = "❌"
-			msg = fmt.Sprintf("❌ <b>Agendamento: %s</b>\n\nErro: %v", html.EscapeString(name), err)
+			msg = fmt.Sprintf("❌ Agendamento: %s\n\nErro: %v", name, err)
 		} else {
-			msg = fmt.Sprintf("✅ <b>Agendamento: %s</b>\n\n%s", html.EscapeString(name), html.EscapeString(redacted))
+			msg = fmt.Sprintf("✅ Agendamento: %s\n\n%s", name, redacted)
 		}
 		log.Printf("[SCHEDULER] %s %s", status, name)
 
@@ -915,8 +959,10 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		agCfg.PermRoot = permRoot
 
 		// Apply workspace context if provided
+		wsName := ""
 		if wsID := r.FormValue("workspace_id"); wsID != "" {
 			if ws, err := loadWorkspace(wsID); err == nil {
+				wsName = ws.Name
 				if ws.Path != "" {
 					agCfg.WorkspacePath = ws.Path
 				}
@@ -964,7 +1010,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			out = ag.GetOutput()
 		}
 
-		saveConversation(sessionID, ag)
+		saveConversation(sessionID, r.FormValue("workspace_id"), wsName, ag)
 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{

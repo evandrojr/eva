@@ -137,12 +137,38 @@ func (b *Bot) processMessage(msg *TGMessage) {
 	}
 }
 
+// mdToHTML converts simple Markdown to HTML for Telegram's HTML parse mode.
+func mdToHTML(s string) string {
+	// Escape HTML first to prevent injection
+	s = strings.NewReplacer(
+		"&", "&amp;",
+		"<", "&lt;",
+		">", "&gt;",
+	).Replace(s)
+	// Inline code: `code`
+	reCode := regexp.MustCompile("`([^`]+)`")
+	s = reCode.ReplaceAllString(s, "<code>$1</code>")
+	// Bold: **text** or __text__
+	s = regexp.MustCompile(`\*\*(.+?)\*\*`).ReplaceAllString(s, "<b>$1</b>")
+	s = regexp.MustCompile(`__(.+?)__`).ReplaceAllString(s, "<b>$1</b>")
+	// Links: [text](url)
+	s = regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`).ReplaceAllString(s, `<a href="$2">$1</a>`)
+	// Headers: ### text, ## text, # text
+	s = regexp.MustCompile(`(?m)^(?:#{1,6})\s+(.+)$`).ReplaceAllString(s, "<b>$1</b>")
+	// Horizontal rules: ---
+	s = regexp.MustCompile(`(?m)^---+\s*$`).ReplaceAllString(s, "\n—\n")
+	// Multiple newlines → single <br>
+	s = regexp.MustCompile(`\n{3,}`).ReplaceAllString(s, "\n\n")
+	// No <br> for single newline — Telegram preserves them in HTML
+	return s
+}
+
 func (b *Bot) sendMessage(chatID int64, text string) error {
 	const maxLen = 4000
 	for _, part := range splitMessage(text, maxLen) {
 		_, err := b.apiCall("sendMessage", map[string]any{
 			"chat_id":    chatID,
-			"text":       part,
+			"text":       mdToHTML(part),
 			"parse_mode": "HTML",
 		})
 		if err != nil {
