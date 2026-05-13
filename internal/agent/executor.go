@@ -106,6 +106,10 @@ type Config struct {
 	WorkspacePath      string // override pwd in system prompt
 	WorkspaceEvaDir    string // ~/.eva/workspaces/<id>/ for kanban/memory/requirements
 	WorkspaceMemory    string // prepended to system prompt
+	// MaxContextTokens limits the conversation history sent to the LLM.
+	// Messages beyond this budget (estimated tokens) are dropped, keeping
+	// the most recent. 0 means unlimited.
+	MaxContextTokens int
 	// OnBlockedCmd is called when the harness blocks a command.
 	// cmd = the blocked command, reason = human-readable reason.
 	OnBlockedCmd func(cmd, reason string)
@@ -223,11 +227,22 @@ func (a *Agent) saveSession() {
 }
 
 func (a *Agent) messagesForRequest() []map[string]any {
+	msgs := a.buildMessages()
+
+	maxTokens := a.cfg.MaxContextTokens
+	if maxTokens > 0 {
+		msgs = a.truncateMessages(msgs, maxTokens)
+	}
+	return msgs
+}
+
+// buildMessages serializes a.messages into the API request format.
+func (a *Agent) buildMessages() []map[string]any {
 	var result []map[string]any
 	for _, m := range a.messages {
 		msg := map[string]any{
 			"role":    m.Role,
-			"content": m.Content, // Always include content, even if empty
+			"content": m.Content,
 		}
 		if len(m.ToolCalls) > 0 {
 			msg["tool_calls"] = m.ToolCalls
@@ -242,6 +257,84 @@ func (a *Agent) messagesForRequest() []map[string]any {
 		}
 	}
 	return result
+}
+
+// estimateTokens returns a rough token count for a message map.
+func estimateTokens(msg map[string]any) int {
+	n := 0
+	if content, ok := msg["content"].(string); ok {
+		n += len(content) / 4
+	}
+	if tc, ok := msg["tool_calls"]; ok {
+		if data, err := json.Marshal(tc); err == nil {
+			n += len(data) / 4
+		}
+	}
+	if tcr, ok := msg["tool_call_id"]; ok {
+		if s, ok := tcr.(string); ok {
+			n += len(s) / 4
+		}
+	}
+	n += 30 // per-message overhead
+	return n
+}
+
+// truncateMessages drops oldest messages until the estimated token count
+// fits within maxTokens. At least one user message + one assistant message
+// are kept so the conversation never becomes empty.
+func (a *Agent) truncateMessages(msgs []map[string]any, maxTokens int) []map[string]any {
+	total := 0
+	for _, m := range msgs {
+		total += estimateTokens(m)
+	}
+	if total <= maxTokens {
+		return msgs
+	}
+
+	// Reserve 2000 tokens for the system prompt (added in runAgentLoop)
+	budget := maxTokens - 2000
+	if budget < 1000 {
+		budget = 1000
+	}
+
+	// Drop from oldest, keeping the most recent messages.
+	// Walk from newest to oldest, accumulating budget.
+	type scoredMsg struct {
+		idx  int
+		tok  int
+		keep bool
+	}
+	items := make([]scoredMsg, len(msgs))
+	acc := 0
+	for i := len(msgs) - 1; i >= 0; i-- {
+		tok := estimateTokens(msgs[i])
+		if acc+tok <= budget || i == len(msgs)-1 {
+			items[i].keep = true
+			acc += tok
+		}
+		items[i].idx = i
+		items[i].tok = tok
+	}
+
+	// If nothing would be kept, keep at least the last 2 messages
+	kept := 0
+	for _, s := range items {
+		if s.keep {
+			kept++
+		}
+	}
+	if kept < 2 && len(msgs) >= 2 {
+		items[len(msgs)-1].keep = true
+		items[len(msgs)-2].keep = true
+	}
+
+	var out []map[string]any
+	for _, s := range items {
+		if s.keep {
+			out = append(out, msgs[s.idx])
+		}
+	}
+	return out
 }
 
 func buildSystemPrompt(pwd, username, shell, memory, evaDir string) string {

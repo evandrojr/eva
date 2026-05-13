@@ -438,6 +438,11 @@ button { padding: 12px 16px; font-size: 14px; }
                                         <input class="cmd" id="settings-model" placeholder="ex: deepseek-v4-flash, minimax-m2.5-free">
                                 </div>
                                 <div class="settings-section">
+                                        <h3>Contexto Máximo (tokens)</h3>
+                                        <input type="number" id="settings-max-context" class="settings-input" placeholder="64000" min="1000" step="1000">
+                                        <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">0 ou vazio = ilimitado. Mensagens antigas são descartadas quando o orçamento é excedido.</div>
+                                </div>
+                                <div class="settings-section">
                                         <h3>Conexão com a IA</h3>
                                         <select id="settings-gateway-mode" style="width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg-1);color:var(--text);margin-bottom:8px;font-size:14px;">
                                                 <option value="gateway">Gateway (ex: AI Gatiator local)</option>
@@ -517,6 +522,11 @@ button { padding: 12px 16px; font-size: 14px; }
                                 <div class="settings-section">
                                         <h3>Modelo</h3>
                                         <input class="cmd" id="settings-model" placeholder="ex: deepseek-v4-flash, minimax-m2.5-free">
+                                </div>
+                                <div class="settings-section">
+                                        <h3>Contexto Máximo (tokens)</h3>
+                                        <input type="number" id="settings-max-context" class="settings-input" placeholder="64000" min="1000" step="1000">
+                                        <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">0 ou vazio = ilimitado. Mensagens antigas são descartadas quando o orçamento é excedido.</div>
                                 </div>
                                 <div class="settings-section">
                                         <h3>Conexão com a IA</h3>
@@ -667,7 +677,10 @@ button { padding: 12px 16px; font-size: 14px; }
 
                         try {
                                 const res = await fetch('/conversation?id=' + encodeURIComponent(id));
-                                const msgs = await res.json();
+                                const data = await res.json();
+                                // Handle both new format {messages, max_tokens} and legacy array
+                                const msgs = Array.isArray(data) ? data : (data.messages || []);
+                                const maxTok = Array.isArray(data) ? undefined : data.max_tokens;
                                 const aiMsgs = document.getElementById('ai-messages');
                                 aiMsgs.innerHTML = '';
                                 msgs.forEach(m => {
@@ -684,7 +697,7 @@ button { padding: 12px 16px; font-size: 14px; }
                                         }
                                 });
                                 aiMsgs.scrollTop = aiMsgs.scrollHeight;
-                                updateContextInfo(msgs);
+                                updateContextInfo(msgs, undefined, maxTok);
                                 loadConversations(); // Atualiza lista
                         } catch(e) {}
                 }
@@ -940,6 +953,8 @@ button { padding: 12px 16px; font-size: 14px; }
                                 const v = localStorage.getItem('eva_'+k);
                                 if (v) formData.append(k, v);
                         });
+                        const maxCtx = localStorage.getItem('eva_max_context_tokens');
+                        if (maxCtx) formData.append('max_context_tokens', maxCtx);
                         ['internet','read','write','delete','exec','root','verbose'].forEach(k => {
                                 formData.append('perm_'+k, localStorage.getItem('eva_perm_'+k) || 'false');
                         });
@@ -1084,6 +1099,10 @@ button { padding: 12px 16px; font-size: 14px; }
                                         document.getElementById('firecrawl-masked').textContent = 'Chave não configurada';
                                 }
 
+                                if (cfg.max_context_tokens !== undefined) {
+                                        document.getElementById('settings-max-context').value = cfg.max_context_tokens;
+                                }
+
                                 ['internet','read','write','delete','exec','root','verbose','insecure_skip_verify'].forEach(k => {
                                         const id = 'perm-'+k;
                                         if (cfg['perm_'+k] !== undefined) {
@@ -1110,6 +1129,14 @@ button { padding: 12px 16px; font-size: 14px; }
 
                         const llmKey = document.getElementById('settings-llm-key').value.trim();
                         if (llmKey) cfg['llm_api_key'] = llmKey;
+
+                        const maxCtx = document.getElementById('settings-max-context').value.trim();
+                        if (maxCtx) {
+                                cfg.max_context_tokens = parseInt(maxCtx, 10);
+                                localStorage.setItem('eva_max_context_tokens', maxCtx);
+                        } else {
+                                localStorage.removeItem('eva_max_context_tokens');
+                        }
 
                         ['internet','read','write','delete','exec','root','verbose','insecure_skip_verify'].forEach(k => {
                                 const v = document.getElementById('perm-'+k).checked;

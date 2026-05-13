@@ -291,19 +291,24 @@ func (s *Scheduler) executeTask(task ScheduledTask) (string, error) {
 	model, _ := savedCfg["model"].(string)
 	apiKey, _ := savedCfg["llm_api_key"].(string)
 	firecrawl, _ := savedCfg["firecrawl"].(string)
+	maxCtx := 0
+	if v, ok := savedCfg["max_context_tokens"].(float64); ok && v > 0 {
+		maxCtx = int(v)
+	}
 
 	agCfg := agent.Config{
-		Yes:           true,
-		PermRead:      true,
-		PermWrite:     true,
-		PermDelete:    true,
-		PermExec:      true,
-		PermInternet:  true,
-		Gateway:       gateway,
-		Model:         model,
-		APIKey:        apiKey,
-		FirecrawlKey:  firecrawl,
-		OnTelegramMsg: telegramMsgFn(),
+		Yes:              true,
+		PermRead:         true,
+		PermWrite:        true,
+		PermDelete:       true,
+		PermExec:         true,
+		PermInternet:     true,
+		Gateway:          gateway,
+		Model:            model,
+		APIKey:           apiKey,
+		FirecrawlKey:     firecrawl,
+		MaxContextTokens: maxCtx,
+		OnTelegramMsg:    telegramMsgFn(),
 	}
 
 	if task.WorkspaceID != "" {

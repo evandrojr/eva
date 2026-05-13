@@ -24,17 +24,42 @@ EVA executa tarefas complexas no terminal, gera código, lê e escreve arquivos,
 ## Pré-requisitos
 
 - Go 1.21+
-- [AI-gatiator](https://github.com/evandrojr/AI-gatiator) rodando em `http://localhost:1313` (gateway LLM)
+- Um gateway LLM compatível com OpenAI API (ex.: [AI-gatiator](https://github.com/evandrojr/AI-gatiator) em `http://localhost:1313`, ou llama.cpp, Ollama, vLLM, etc.)
 
 ---
 
 ## Instalação
 
+### Compilação manual
+
 ```bash
 git clone https://github.com/evandrojr/eva
 cd eva
 go build -o eva .
-cp eva ~/bin/eva   # ou outro diretório no PATH
+sudo cp eva /usr/local/bin/eva
+```
+
+### Instalação como serviço systemd
+
+```bash
+eva -install
+```
+
+Isso cria o usuário de sistema `eva` (home `/var/lib/eva`), instala o binário em
+`/usr/local/bin/eva`, cria `/etc/systemd/system/eva.service` e (re)inicia o serviço.
+
+O serviço roda como usuário **`eva`** (não root) na porta **11333** com HTTPS
+auto-assinado. O `NoNewPrivileges=true` impede escalonamento de privilégio.
+
+### Desinstalação
+
+```bash
+sudo systemctl stop eva
+sudo systemctl disable eva
+sudo rm /etc/systemd/system/eva.service
+sudo systemctl daemon-reload
+sudo rm /usr/local/bin/eva
+rm -rf ~/.eva
 ```
 
 ---
@@ -42,14 +67,61 @@ cp eva ~/bin/eva   # ou outro diretório no PATH
 ## Uso
 
 ```bash
-eva                          # inicia Web UI (padrão) em http://localhost:11313
+eva -web                     # inicia Web UI em https://localhost:11333
 eva -e "liste os arquivos"   # executa tarefa e sai
 eva -i                       # modo REPL interativo
 eva -web -lan                # Web UI acessível na rede local
 eva -web -port 8080          # porta customizada
+eva -web -http               # HTTP puro (sem TLS)
 eva -setup                   # configura chaves de API
 eva -install                 # instala como serviço systemd
 ```
+
+### Gerenciando o serviço
+
+```bash
+sudo systemctl start eva
+sudo systemctl stop eva
+sudo systemctl restart eva
+sudo systemctl status eva
+journalctl -u eva -f         # logs em tempo real
+```
+
+### Desenvolvimento com hot-reload (air)
+
+Durante o desenvolvimento, use [air](https://github.com/air-verse/air) para live-reload:
+
+```bash
+air
+```
+
+O `air` monitora mudanças em arquivos `.go`, `.html`, `.svg` e automaticamente:
+1. Para o serviço (`sudo systemctl stop eva`)
+2. Recompila (`go build -o eva .`)
+3. Copia o binário (`sudo cp eva /usr/local/bin/eva`)
+4. Reinicia o serviço (`sudo systemctl start eva`)
+
+> O `sudo` só é necessário aqui porque o binário fica em `/usr/local/bin/`
+> e o serviço é gerenciado pelo systemd. O processo do EVA em si roda
+> como usuário **`eva`** (não root).
+
+Caso o `air` não esteja rodando, execute `make dev-reload`.
+
+---
+
+## HTTPS
+
+Por padrão, a Web UI roda com HTTPS auto-assinado na porta **11333**.  
+Os certificados são gerados automaticamente na primeira execução em `~/.eva/ssl/`.
+
+Para usar HTTP puro (sem TLS), execute com a flag `-http`:
+
+```bash
+eva -web -http
+```
+
+> O certificado auto-assinado é inevitável quando o servidor roda em um IP puro
+> (sem domínio), o que inviabiliza Let's Encrypt.
 
 ---
 
@@ -110,7 +182,23 @@ Qualquer outro texto é enviado ao agente.
 
 ---
 
-## Estrutura do Código
+## Arquitetura
+
+EVA funciona como um **agente autônomo com loop de raciocínio**:
+
+1. O usuário envia um comando pela Web UI, Telegram ou CLI
+2. Um LLM (DeepSeek / OpenAI-compat) decide sequencialmente quais ferramentas chamar
+3. O agente executa as ferramentas (ler arquivos, buscar na web, rodar comandos, etc.)
+4. O resultado de cada ferramenta realimenta o LLM para o próximo passo
+5. Quando o LLM julga a tarefa concluída, retorna a resposta final ao usuário
+
+As ferramentas disponíveis incluem: `read_file`, `write_file`, `edit_file`, `delete_file`,
+`execute_command`, `websearch`, `webfetch`, `get_time`, `send_telegram`,
+`browser_navigate`, `browser_click`, `browser_type`, `browser_extract`.
+
+---
+
+Estrutura do Código
 
 ```
 eva/

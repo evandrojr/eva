@@ -545,26 +545,52 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		w.Header().Set("Content-Type", "application/json")
 		id := r.URL.Query().Get("id")
 		if id == "" {
-			json.NewEncoder(w).Encode([]agent.Message{})
+			json.NewEncoder(w).Encode(map[string]any{
+				"messages":   []agent.Message{},
+				"max_tokens": defaultMaxTokens,
+			})
 			return
 		}
 		home, _ := os.UserHomeDir()
 		path := filepath.Join(home, ".eva", "conversations", id+".json")
 		data, err := os.ReadFile(path)
 		if err != nil {
-			json.NewEncoder(w).Encode([]agent.Message{})
+			json.NewEncoder(w).Encode(map[string]any{
+				"messages":   []agent.Message{},
+				"max_tokens": defaultMaxTokens,
+			})
 			return
+		}
+		// Load config to get current max_context_tokens
+		cfgPath := filepath.Join(home, ".eva", "config.json")
+		var maxTokens int
+		if cfgData, err := os.ReadFile(cfgPath); err == nil {
+			var savedCfg map[string]any
+			if json.Unmarshal(cfgData, &savedCfg) == nil {
+				if v, ok := savedCfg["max_context_tokens"].(float64); ok && v > 0 {
+					maxTokens = int(v)
+				}
+			}
+		}
+		if maxTokens <= 0 {
+			maxTokens = defaultMaxTokens
 		}
 		// Try envelope format first
 		var env conversationEnvelope
 		if json.Unmarshal(data, &env) == nil && env.Messages != nil {
-			json.NewEncoder(w).Encode(env.Messages)
+			json.NewEncoder(w).Encode(map[string]any{
+				"messages":   env.Messages,
+				"max_tokens": maxTokens,
+			})
 			return
 		}
 		// Fallback to bare array
 		var msgs []agent.Message
 		json.Unmarshal(data, &msgs)
-		json.NewEncoder(w).Encode(msgs)
+		json.NewEncoder(w).Encode(map[string]any{
+			"messages":   msgs,
+			"max_tokens": maxTokens,
+		})
 	})
 
 	http.HandleFunc("/conversation/save", func(w http.ResponseWriter, r *http.Request) {
@@ -934,6 +960,18 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			return false
 		}
 
+		getInt := func(key string, defaultVal int) int {
+			if v := r.FormValue(key); v != "" {
+				if n, err := strconv.Atoi(v); err == nil && n > 0 {
+					return n
+				}
+			}
+			if v, ok := savedCfg[key].(float64); ok && v > 0 {
+				return int(v)
+			}
+			return defaultVal
+		}
+
 		model := getVal("model")
 		gateway := getVal("gateway")
 		firecrawl := getVal("firecrawl")
@@ -971,6 +1009,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		if llmKey != "" {
 			agCfg.APIKey = llmKey
 		}
+		agCfg.MaxContextTokens = getInt("max_context_tokens", 0)
 		agCfg.PermRead = permRead
 		agCfg.PermWrite = permWrite
 		agCfg.PermDelete = permDelete
@@ -1043,12 +1082,16 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		saveConversation(sessionID, r.FormValue("workspace_id"), wsName, ag)
 
 		w.Header().Set("Content-Type", "application/json")
+		maxTokens := agCfg.MaxContextTokens
+		if maxTokens <= 0 {
+			maxTokens = getMaxTokens(model)
+		}
 		json.NewEncoder(w).Encode(map[string]any{
 			"output":              out,
 			"session_id":          sessionID,
 			"messages":            ag.GetMessages(),
 			"system_prompt_bytes": ag.SystemPromptBytes(),
-			"max_tokens":          getMaxTokens(model),
+			"max_tokens":          maxTokens,
 		})
 	})
 
@@ -1597,18 +1640,23 @@ func telegramAgentFn() func(chatID int64, sessionID string, text string) string 
 	model, _ := savedCfg["model"].(string)
 	apiKey, _ := savedCfg["llm_api_key"].(string)
 	firecrawl, _ := savedCfg["firecrawl"].(string)
+	maxCtx := 0
+	if v, ok := savedCfg["max_context_tokens"].(float64); ok && v > 0 {
+		maxCtx = int(v)
+	}
 
 	return func(chatID int64, sessionID string, text string) string {
 		agCfg := agent.Config{
-			Yes:           true,
-			PermRead:      true,
-			PermWrite:     true,
-			PermInternet:  true,
-			Gateway:       gateway,
-			Model:         model,
-			APIKey:        apiKey,
-			FirecrawlKey:  firecrawl,
-			OnTelegramMsg: telegramMsgFn(),
+			Yes:              true,
+			PermRead:         true,
+			PermWrite:        true,
+			PermInternet:     true,
+			Gateway:          gateway,
+			Model:            model,
+			APIKey:           apiKey,
+			FirecrawlKey:     firecrawl,
+			MaxContextTokens: maxCtx,
+			OnTelegramMsg:    telegramMsgFn(),
 		}
 		sessionMutex.Lock()
 		ag, ok := sessions[sessionID]
