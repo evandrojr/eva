@@ -147,7 +147,7 @@ button { padding: 12px 24px; border-radius: 8px; border: none; background: var(-
 button:hover { background: var(--accent-hover); transform: translateY(-1px); }
 button:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
 
-#ai-messages { background: var(--bg-1); padding: 16px; border-radius: 8px; margin-bottom: 12px; min-height: 200px; max-height: calc(100dvh - 320px); overflow-y: scroll; border: 1px solid var(--border); display: flex; flex-direction: column; gap: 12px; }
+#ai-messages { background: var(--bg-1); padding: 16px; border-radius: 8px; margin-bottom: 12px; border: 1px solid var(--border); display: flex; flex-direction: column; gap: 12px; }
 .msg-row { display: flex; gap: 10px; align-items: flex-start; }
 .msg-row.user { flex-direction: row-reverse; }
 .msg-avatar { font-size: 22px; flex-shrink: 0; margin-top: 2px; }
@@ -252,11 +252,9 @@ h1 { font-size: 20px; margin-bottom: 14px; }
 .tabs { flex-wrap: wrap; gap: 6px; margin-bottom: 14px; overflow-x: unset; }
 .tab { padding: 10px; font-size: 13px; flex: 1 1 calc(50% - 6px); text-align: center; }
 
-#ai-messages {
-max-height: calc(100dvh - 280px);
-min-height: 180px;
-padding: 12px;
-}
+        #ai-messages {
+                padding: 12px;
+        }
 .msg-bubble { max-width: 92%; font-size: 14px; }
 
 .cmd-row { gap: 6px; }
@@ -319,7 +317,7 @@ button { padding: 12px 16px; font-size: 14px; }
                                 <div id="ai-messages"></div>
                         <div class="context-info" id="context-info"></div>
                                 <div class="ctx-meter"><div class="ctx-bar" id="ctx-bar"></div></div>
-                                <form id="cmd-form" style="margin-bottom: 20px;">
+                                <form id="cmd-form">
                                 <div class="cmd-row">
                                                 <textarea class="cmd" name="command" placeholder="Digite ou fale..." rows="1" autofocus></textarea>
                                                 <div class="cmd-buttons">
@@ -696,7 +694,7 @@ button { padding: 12px 16px; font-size: 14px; }
                                                 aiMsgs.appendChild(row);
                                         }
                                 });
-                                aiMsgs.scrollTop = aiMsgs.scrollHeight;
+                                aiMsgs.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'end' });
                                 updateContextInfo(msgs, undefined, maxTok);
                                 loadConversations(); // Atualiza lista
                         } catch(e) {}
@@ -867,7 +865,7 @@ button { padding: 12px 16px; font-size: 14px; }
                                         row.className = 'msg-row assistant';
                                         row.innerHTML = '<span class="msg-avatar">👩‍🦰</span><div class="msg-bubble">' + html + '</div>';
                                         aiMsgs.appendChild(row);
-                                        aiMsgs.scrollTop = aiMsgs.scrollHeight;
+                                        aiMsgs.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'end' });
                                 }
 
                                 const wsRes = await fetch('/workspaces');
@@ -936,7 +934,7 @@ button { padding: 12px 16px; font-size: 14px; }
                                         row.className = 'msg-row assistant';
                                         row.innerHTML = '<span class="msg-avatar">👩‍🦰</span><div class="msg-bubble">' + marked.parse(data.summary) + '</div>';
                                         aiMsgs.appendChild(row);
-                                        aiMsgs.scrollTop = aiMsgs.scrollHeight;
+                                        aiMsgs.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'end' });
                                         updateContextInfo(data.messages || []);
                                         loadConversations();
                                 } finally {
@@ -971,7 +969,7 @@ button { padding: 12px 16px; font-size: 14px; }
                         typingRow.className = 'msg-row assistant';
                         typingRow.innerHTML = '<span class="msg-avatar">👩‍🦰</span><div class="msg-bubble typing-indicator"><span></span><span></span><span></span></div>';
                         aiMsgs.appendChild(typingRow);
-                        aiMsgs.scrollTop = aiMsgs.scrollHeight;
+                        aiMsgs.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'end' });
 
                         inputEl.value = '';
                         btn.disabled = true;
@@ -988,7 +986,7 @@ button { padding: 12px 16px; font-size: 14px; }
                                 botRow.className = 'msg-row assistant';
                                 botRow.innerHTML = '<span class="msg-avatar">👩‍🦰</span><div class="msg-bubble">' + marked.parse(clean) + '</div>';
                                 aiMsgs.appendChild(botRow);
-                                aiMsgs.scrollTop = aiMsgs.scrollHeight;
+                                aiMsgs.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'end' });
                                 speakText(clean);
 
                                 updateContextInfo(data.messages || [{role:'user',content:input},{role:'assistant',content:data.output}], data.system_prompt_bytes, data.max_tokens);
@@ -999,7 +997,7 @@ button { padding: 12px 16px; font-size: 14px; }
                                 errRow.className = 'msg-row assistant';
                                 errRow.innerHTML = '<span class="msg-avatar">👩‍🦰</span><div class="msg-bubble" style="color:#ff6b6b;">Erro ao conectar com o servidor.</div>';
                                 aiMsgs.appendChild(errRow);
-                                aiMsgs.scrollTop = aiMsgs.scrollHeight;
+                                aiMsgs.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'end' });
                         } finally {
                                 btn.disabled = false;
                                 btn.textContent = 'Executar';
