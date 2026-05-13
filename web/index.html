@@ -148,6 +148,9 @@ button:hover { background: var(--accent-hover); transform: translateY(-1px); }
 button:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
 
 #ai-messages { background: var(--bg-1); padding: 16px; border-radius: 8px; margin-bottom: 12px; border: 1px solid var(--border); display: flex; flex-direction: column; gap: 12px; }
+#ai-messages:empty { display: none; }
+#ai-messages:empty ~ .context-info,
+#ai-messages:empty ~ .ctx-meter { display: none; }
 .msg-row { display: flex; gap: 10px; align-items: flex-start; }
 .msg-row.user { flex-direction: row-reverse; }
 .msg-avatar { font-size: 22px; flex-shrink: 0; margin-top: 2px; }

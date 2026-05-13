@@ -1095,9 +1095,44 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		})
 	})
 
+	// ── Serve binary for remote install ────────────────────────────────────
+	binary, err := os.Executable()
+	if err == nil {
+		http.HandleFunc("/install/eva", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Disposition", "attachment; filename=eva")
+			http.ServeFile(w, r, binary)
+		})
+	}
+
 	host := "localhost"
 	if lan {
 		host = ""
+	}
+
+	// ── Detect wireless IP and print one-liner for install ────────────────
+	if host == "" && binary != "" {
+		ip := wirelessIP()
+		if ip == "" {
+			ip = firstNonLoopbackIP()
+		}
+		if ip != "" {
+			if info, err := os.Stat(binary); err == nil {
+				scheme := "http"
+				installPort := port
+				insecure := ""
+				if https {
+					scheme = "https"
+					installPort = httpsPort
+					insecure = "-sk "
+				}
+				fmt.Println()
+				fmt.Println("── Remote Install ───────────────────────────────────")
+				fmt.Printf("  Binary: %s (%d bytes)\n", binary, info.Size())
+				fmt.Printf("  curl -sL%s%s://%s:%s/install/eva -o /tmp/eva && chmod +x /tmp/eva && sudo /tmp/eva -install\n", insecure, scheme, ip, installPort)
+				fmt.Println("─────────────────────────────────────────────────────")
+				fmt.Println()
+			}
+		}
 	}
 
 	// Diagnóstico endpoint
@@ -1851,4 +1886,48 @@ func parseAllowedUsers(s string) []int64 {
 		}
 	}
 	return out
+}
+
+func wirelessIP() string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	for _, iface := range ifaces {
+		if len(iface.Name) >= 2 && iface.Name[:2] == "wl" {
+			addrs, err := iface.Addrs()
+			if err != nil {
+				continue
+			}
+			for _, addr := range addrs {
+				if ipNet, ok := addr.(*net.IPNet); ok {
+					if ip := ipNet.IP.To4(); ip != nil && !ip.IsLoopback() {
+						return ip.String()
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func firstNonLoopbackIP() string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	for _, iface := range ifaces {
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			if ipNet, ok := addr.(*net.IPNet); ok {
+				if ip := ipNet.IP.To4(); ip != nil && !ip.IsLoopback() {
+					return ip.String()
+				}
+			}
+		}
+	}
+	return ""
 }

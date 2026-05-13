@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -183,18 +182,20 @@ func InstallService(port string, https bool, httpsPort string) error {
 	}
 
 	// ── 0. Detectar shell do usuário que invocou sudo ─────────────────────────
-	userShell := "/bin/bash"
-	origUser := os.Getenv("SUDO_USER")
-	if origUser == "" {
-		origUser = os.Getenv("USER")
-	}
-	if origUser != "" {
-		u, err := user.Lookup(origUser)
-		if err == nil && u.Shell != "" {
-			userShell = u.Shell
+	userShell := os.Getenv("SHELL")
+	if userShell == "" {
+		origUser := os.Getenv("SUDO_USER")
+		if origUser == "" {
+			origUser = os.Getenv("USER")
+		}
+		if origUser != "" {
+			userShell = shellFromPasswd(origUser)
 		}
 	}
-	fmt.Printf("Usando shell (%s): %s\n", origUser, userShell)
+	if userShell == "" {
+		userShell = "/bin/bash"
+	}
+	fmt.Printf("Usando shell: %s\n", userShell)
 
 	// ── 0. Parar serviço se estiver rodando (libera binário e usuário) ────────
 	if run("systemctl", "is-active", "--quiet", "eva") == nil {
@@ -309,6 +310,21 @@ WantedBy=multi-user.target
 	fmt.Println("Para logs:     sudo journalctl -u eva -f")
 	fmt.Println("Para parar:    sudo systemctl stop eva")
 	return nil
+}
+
+// shellFromPasswd lê o shell de um usuário em /etc/passwd.
+func shellFromPasswd(username string) string {
+	data, err := os.ReadFile("/etc/passwd")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		parts := strings.Split(line, ":")
+		if len(parts) >= 7 && parts[0] == username {
+			return strings.TrimSpace(parts[6])
+		}
+	}
+	return ""
 }
 
 // run executa um comando externo, descartando stdout mas preservando stderr.
