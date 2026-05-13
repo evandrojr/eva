@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -181,6 +182,20 @@ func InstallService(port string, https bool, httpsPort string) error {
 		return fmt.Errorf("instalaçāo como serviço requer root — execute com sudo")
 	}
 
+	// ── 0. Detectar shell do usuário que invocou sudo ─────────────────────────
+	userShell := "/bin/bash"
+	origUser := os.Getenv("SUDO_USER")
+	if origUser == "" {
+		origUser = os.Getenv("USER")
+	}
+	if origUser != "" {
+		u, err := user.Lookup(origUser)
+		if err == nil && u.Shell != "" {
+			userShell = u.Shell
+		}
+	}
+	fmt.Printf("Usando shell (%s): %s\n", origUser, userShell)
+
 	// ── 0. Parar serviço se estiver rodando (libera binário e usuário) ────────
 	if run("systemctl", "is-active", "--quiet", "eva") == nil {
 		fmt.Println("Parando serviço EVA em execução...")
@@ -194,7 +209,7 @@ func InstallService(port string, https bool, httpsPort string) error {
 			"-r",          // system user
 			"-M",          // não criar home automaticamente
 			"-d", evaHome, // home dir no passwd
-			"-s", "/bin/bash",
+			"-s", userShell,
 			"-c", "EVA AI Agent",
 			evaUser,
 		); err != nil {
@@ -202,7 +217,7 @@ func InstallService(port string, https bool, httpsPort string) error {
 		}
 	} else {
 		fmt.Printf("Usuário '%s' já existe — corrigindo home dir e shell...\n", evaUser)
-		run("usermod", "-d", evaHome, "-s", "/bin/bash", evaUser)
+		run("usermod", "-d", evaHome, "-s", userShell, evaUser)
 	}
 
 	// ── 2. Criar diretório home e .eva/ do usuário eva ────────────────────────
@@ -285,7 +300,7 @@ WantedBy=multi-user.target
 
 	fmt.Println()
 	fmt.Println("✅ Serviço EVA instalado e iniciado com sucesso!")
-	fmt.Printf("   Usuário: %s (shell: /bin/bash)\n", evaUser)
+	fmt.Printf("   Usuário: %s (shell: %s)\n", evaUser, userShell)
 	fmt.Printf("   Home:    %s\n", evaHome)
 	fmt.Printf("   Binário: %s\n", evaBin)
 	fmt.Println("   Reinício automático: habilitado (WantedBy=multi-user.target)")
