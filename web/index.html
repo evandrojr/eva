@@ -480,6 +480,18 @@ button { padding: 12px 16px; font-size: 14px; }
                                         </div>
                                 </div>
                                 <div class="settings-section">
+                                        <h3>Síntese de Voz (TTS)</h3>
+                                        <select id="settings-tts-provider" style="width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg-1);color:var(--text);margin-bottom:8px;font-size:14px;">
+                                                <option value="native">Nativo do navegador (Web Speech API)</option>
+                                                <option value="htgo-tts">Google TTS (htgo-tts, via servidor)</option>
+                                                <option value="supertonic">Supertonic (on-device, via servidor)</option>
+                                        </select>
+                                        <div id="supertonic-config" style="display:none;">
+                                                <input type="text" id="settings-supertonic-voice" class="settings-input" placeholder="Voz (ex: M1, M2, M3, M4, M5, F1-F5)" style="margin-bottom:6px;">
+                                                <div style="font-size:12px;color:var(--text-muted);">Idioma padrão: pt (português). <br>Requer <code>pip install supertonic</code> no servidor.</div>
+                                        </div>
+                                </div>
+                                <div class="settings-section">
                                         <h3>Depuração</h3>
                                         <label><input type="checkbox" id="perm-verbose"><span>Verbose (logs detalhados do agente no servidor)</span></label>
                                 </div>
@@ -563,6 +575,18 @@ button { padding: 12px 16px; font-size: 14px; }
                                                 <label><input type="checkbox" id="perm-root"><span>Root</span></label>
                                                 
                                                 <label title="Ignorar erros de certificado SSL (necessário se usar firewall que intercepta HTTPS)"><input type="checkbox" id="perm-insecure_skip_verify"><span>Ignorar TLS</span></label>
+                                        </div>
+                                </div>
+                                <div class="settings-section">
+                                        <h3>Síntese de Voz (TTS)</h3>
+                                        <select id="settings-tts-provider" style="width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg-1);color:var(--text);margin-bottom:8px;font-size:14px;">
+                                                <option value="native">Nativo do navegador (Web Speech API)</option>
+                                                <option value="htgo-tts">Google TTS (htgo-tts, via servidor)</option>
+                                                <option value="supertonic">Supertonic (on-device, via servidor)</option>
+                                        </select>
+                                        <div id="supertonic-config" style="display:none;">
+                                                <input type="text" id="settings-supertonic-voice" class="settings-input" placeholder="Voz (ex: M1, M2, M3, M4, M5, F1-F5)" style="margin-bottom:6px;">
+                                                <div style="font-size:12px;color:var(--text-muted);">Idioma padrão: pt (português). <br>Requer <code>pip install supertonic</code> no servidor.</div>
                                         </div>
                                 </div>
                                 <div class="settings-section">
@@ -852,6 +876,7 @@ button { padding: 12px 16px; font-size: 14px; }
                 // Comando
                 document.getElementById('cmd-form').addEventListener('submit', async e => {
                         e.preventDefault();
+                        resumeAudioCtx();
                         const btn = e.target.querySelector('button[type="submit"]');
                         const inputEl = e.target.querySelector('textarea[name="command"]');
                         const input = inputEl.value.trim();
@@ -1071,6 +1096,17 @@ button { padding: 12px 16px; font-size: 14px; }
                         }
                 }
 
+                function toggleTTSProvider() {
+                        const mode = document.getElementById('settings-tts-provider').value;
+                        document.getElementById('supertonic-config').style.display = mode === 'supertonic' ? '' : 'none';
+                }
+
+                function ttsProviderLabel(provider) {
+                        if (provider === 'supertonic') return 'Supertonic';
+                        if (provider === 'htgo-tts') return 'Google TTS';
+                        return 'Nativo';
+                }
+
                 async function loadServerConfig() {
                         try {
                                 const res = await fetch('/config');
@@ -1104,6 +1140,16 @@ button { padding: 12px 16px; font-size: 14px; }
                                         document.getElementById('settings-max-context').value = cfg.max_context_tokens;
                                 }
 
+                                if (cfg.tts_provider) {
+                                        document.getElementById('settings-tts-provider').value = cfg.tts_provider;
+                                        localStorage.setItem('eva_tts_provider', cfg.tts_provider);
+                                }
+                                if (cfg.supertonic_voice) {
+                                        document.getElementById('settings-supertonic-voice').value = cfg.supertonic_voice;
+                                        localStorage.setItem('eva_supertonic_voice', cfg.supertonic_voice);
+                                }
+                                toggleTTSProvider();
+
                                 ['internet','read','write','delete','exec','root','verbose','insecure_skip_verify'].forEach(k => {
                                         const id = 'perm-'+k;
                                         if (cfg['perm_'+k] !== undefined) {
@@ -1118,6 +1164,7 @@ button { padding: 12px 16px; font-size: 14px; }
                 }
                 
                 document.getElementById('settings-gateway-mode').addEventListener('change', toggleGatewayMode);
+                document.getElementById('settings-tts-provider').addEventListener('change', toggleTTSProvider);
 
                 document.getElementById('save-settings-btn').addEventListener('click', () => {
                         const cfg = {};
@@ -1137,6 +1184,16 @@ button { padding: 12px 16px; font-size: 14px; }
                                 localStorage.setItem('eva_max_context_tokens', maxCtx);
                         } else {
                                 localStorage.removeItem('eva_max_context_tokens');
+                        }
+
+                        cfg.tts_provider = document.getElementById('settings-tts-provider').value;
+                        localStorage.setItem('eva_tts_provider', cfg.tts_provider);
+                        const ttsVoice = document.getElementById('settings-supertonic-voice').value.trim();
+                        if (ttsVoice) {
+                                cfg.supertonic_voice = ttsVoice;
+                                localStorage.setItem('eva_supertonic_voice', ttsVoice);
+                        } else {
+                                localStorage.removeItem('eva_supertonic_voice');
                         }
 
                         ['internet','read','write','delete','exec','root','verbose','insecure_skip_verify'].forEach(k => {
@@ -1224,21 +1281,58 @@ button { padding: 12px 16px; font-size: 14px; }
                         micBtn.style.pointerEvents = 'none';
                 }
 
+                let ttsAudioCtx = null;
+                async function resumeAudioCtx() {
+                        if (!ttsAudioCtx) ttsAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                        if (ttsAudioCtx.state === 'suspended') await ttsAudioCtx.resume();
+                }
+
                 function speakText(text) {
                         if (!document.getElementById('tts-toggle').checked) return;
-                        if (!window.speechSynthesis) return;
                         // Remove markdown symbols and code blocks for TTS
-                        const clean = text
+                        let clean = text
                                 .replace(/```[\s\S]*?```/g, 'bloco de código')
                                 .replace(/`[^`]+`/g, '')
                                 .replace(/[#*_~>\[\]]/g, '')
                                 .replace(/\n+/g, ' ')
                                 .trim();
                         if (!clean) return;
+                        // Truncate to first 300 chars for TTS to avoid long synthesis
+                        if (clean.length > 300) {
+                                clean = clean.substring(0, 300) + '...';
+                        }
+
+                        const provider = localStorage.getItem('eva_tts_provider') || 'native';
+                        if (provider !== 'native') {
+                                resumeAudioCtx();
+                                const body = { text: clean, lang: 'pt', provider: provider };
+                                if (provider === 'supertonic') {
+                                        body.voice = localStorage.getItem('eva_supertonic_voice') || 'M1';
+                                }
+                                fetch('/api/tts', {
+                                        method: 'POST',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify(body)
+                                }).then(r => {
+                                        if (!r.ok) throw new Error('TTS failed');
+                                        return r.blob();
+                                }).then(async blob => {
+                                        const buf = await blob.arrayBuffer();
+                                        const audioBuf = await ttsAudioCtx.decodeAudioData(buf);
+                                        const src = ttsAudioCtx.createBufferSource();
+                                        src.buffer = audioBuf;
+                                        src.connect(ttsAudioCtx.destination);
+                                        src.start();
+                                }).catch(e => {
+                                        console.error('[TTS] ' + provider + ' error:', e);
+                                });
+                                return;
+                        }
+
+                        if (!window.speechSynthesis) return;
                         const utt = new SpeechSynthesisUtterance(clean);
                         utt.lang = 'pt-BR';
                         utt.rate = 1.1;
-                        // Prefer a Portuguese voice if available
                         const voices = window.speechSynthesis.getVoices();
                         const ptVoice = voices.find(v => v.lang.startsWith('pt'));
                         if (ptVoice) utt.voice = ptVoice;

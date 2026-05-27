@@ -450,6 +450,8 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			cfg["perm_root"] = r.FormValue("perm_root") == "true"
 			cfg["verbose"] = r.FormValue("verbose") == "true"
 			cfg["insecure_skip_verify"] = r.FormValue("insecure_skip_verify") == "true"
+			if v := r.FormValue("tts_provider"); v != "" { cfg["tts_provider"] = v }
+			if v := r.FormValue("supertonic_voice"); v != "" { cfg["supertonic_voice"] = v }
 		}
 
 		log.Printf("[CONFIG-SAVE] Config final: %v", cfg)
@@ -457,6 +459,36 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		os.WriteFile(cfgPath, data, 0644)
 		log.Printf("[CONFIG-SAVE] Config salva em %s", cfgPath)
 		w.Write([]byte(`{"ok":true}`))
+	})
+
+	http.HandleFunc("/api/tts", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" {
+			http.Error(w, "method not allowed", 405)
+			return
+		}
+		var req TTSRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad request", 400)
+			return
+		}
+		if req.Text == "" {
+			http.Error(w, "text is required", 400)
+			return
+		}
+		if req.Provider == "" {
+			req.Provider = string(TTSHTGo)
+		}
+
+		data, contentType, err := Synthesize(req)
+		if err != nil {
+			log.Printf("[TTS] Error: %v", err)
+			http.Error(w, err.Error(), 500)
+			return
+		}
+
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
+		w.Write(data)
 	})
 
 	http.HandleFunc("/conversations", func(w http.ResponseWriter, r *http.Request) {
@@ -916,6 +948,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		if r.Method == "GET" {
 			data, _ := webFS.ReadFile("web/index.html")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 			w.Write(data)
 			return
 		}
