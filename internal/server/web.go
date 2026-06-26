@@ -1005,6 +1005,11 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			return defaultVal
 		}
 
+		onlyGoalAi := false
+		if v, ok := savedCfg["only_goal_on_aigatiator"].(bool); ok {
+			onlyGoalAi = v
+		}
+
 		model := getVal("model")
 		gateway := getVal("gateway")
 		firecrawl := getVal("firecrawl")
@@ -1024,11 +1029,12 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		}
 
 		agCfg := agent.Config{
-			Yes:                true,
-			PermInternet:       permInternet,
-			Verbose:            verbose,
-			InsecureSkipVerify: insecure,
-			OnTelegramMsg:      telegramMsgFn(),
+			Yes:                  true,
+			PermInternet:         permInternet,
+			Verbose:              verbose,
+			InsecureSkipVerify:   insecure,
+			OnTelegramMsg:        telegramMsgFn(),
+			OnlyGoalOnAiGatiator: onlyGoalAi,
 		}
 		if model != "" {
 			agCfg.Model = model
@@ -1103,7 +1109,13 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		// para evitar perda caso o usuário recarregue durante a execução
 		saveConversation(sessionID, r.FormValue("workspace_id"), wsName, ag)
 
-		execErr := ag.Execute(cmd, false)
+		goalMode := false
+		if strings.HasPrefix(cmd, "/goal ") {
+			goalMode = true
+			cmd = strings.TrimPrefix(cmd, "/goal ")
+		}
+
+		execErr := ag.Execute(cmd, goalMode)
 		var out string
 		if execErr != nil {
 			out = execErr.Error()
@@ -1696,8 +1708,8 @@ func registerFileTransferHandlers() {
 }
 
 // telegramAgentFn creates an agent function that reads saved config for gateway/model/api_key.
-func telegramAgentFn() func(chatID int64, sessionID string, text string) string {
-	// Load saved config once at startup
+func telegramAgentFn() func(chatID int64, sessionID string, text string, goalMode bool) string {
+	// ... (savedCfg loading same)
 	savedCfg := map[string]any{}
 	home, _ := os.UserHomeDir()
 	if cfgData, err := os.ReadFile(filepath.Join(home, ".eva", "config.json")); err == nil {
@@ -1708,23 +1720,28 @@ func telegramAgentFn() func(chatID int64, sessionID string, text string) string 
 	model, _ := savedCfg["model"].(string)
 	apiKey, _ := savedCfg["llm_api_key"].(string)
 	firecrawl, _ := savedCfg["firecrawl"].(string)
+	onlyGoalAi := false
+	if v, ok := savedCfg["only_goal_on_aigatiator"].(bool); ok {
+		onlyGoalAi = v
+	}
 	maxCtx := 0
 	if v, ok := savedCfg["max_context_tokens"].(float64); ok && v > 0 {
 		maxCtx = int(v)
 	}
 
-	return func(chatID int64, sessionID string, text string) string {
+	return func(chatID int64, sessionID string, text string, goalMode bool) string {
 		agCfg := agent.Config{
-			Yes:              true,
-			PermRead:         true,
-			PermWrite:        true,
-			PermInternet:     true,
-			Gateway:          gateway,
-			Model:            model,
-			APIKey:           apiKey,
-			FirecrawlKey:     firecrawl,
-			MaxContextTokens: maxCtx,
-			OnTelegramMsg:    telegramMsgFn(),
+			Yes:                  true,
+			PermRead:             true,
+			PermWrite:            true,
+			PermInternet:         true,
+			Gateway:              gateway,
+			Model:                model,
+			APIKey:               apiKey,
+			FirecrawlKey:         firecrawl,
+			MaxContextTokens:     maxCtx,
+			OnTelegramMsg:        telegramMsgFn(),
+			OnlyGoalOnAiGatiator: onlyGoalAi,
 		}
 		sessionMutex.Lock()
 		ag, ok := sessions[sessionID]
@@ -1733,7 +1750,7 @@ func telegramAgentFn() func(chatID int64, sessionID string, text string) string 
 			sessions[sessionID] = ag
 		}
 		sessionMutex.Unlock()
-		if err := ag.Execute(text, false); err != nil {
+		if err := ag.Execute(text, goalMode); err != nil {
 			return err.Error()
 		}
 		return ag.GetOutput()

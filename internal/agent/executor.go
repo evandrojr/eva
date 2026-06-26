@@ -115,6 +115,8 @@ type Config struct {
 	OnBlockedCmd func(cmd, reason string)
 	// OnTelegramMsg sends a message via the embedded Telegram bot.
 	OnTelegramMsg func(msg string) error
+	// OnlyGoalOnAiGatiator restricts /goal command to local gateway.
+	OnlyGoalOnAiGatiator bool
 }
 
 type Message struct {
@@ -173,7 +175,7 @@ func (a *Agent) SystemPromptBytes() int {
 	if shell == "" {
 		shell = "/bin/bash"
 	}
-	return len(buildSystemPrompt(pwd, usr.Username, shell, a.cfg.WorkspaceMemory, a.cfg.WorkspaceEvaDir))
+	return len(buildSystemPrompt(pwd, usr.Username, shell, a.cfg.WorkspaceMemory, a.cfg.WorkspaceEvaDir, ""))
 }
 
 func (a *Agent) GetMessages() []Message {
@@ -337,7 +339,7 @@ func (a *Agent) truncateMessages(msgs []map[string]any, maxTokens int) []map[str
 	return out
 }
 
-func buildSystemPrompt(pwd, username, shell, memory, evaDir string) string {
+func buildSystemPrompt(pwd, username, shell, memory, evaDir string, goal string) string {
 	home, _ := os.UserHomeDir()
 	defaultMemPath := filepath.Join(home, ".eva", "default", "memory.md")
 	now := time.Now()
@@ -390,6 +392,13 @@ When the user asks you to remember something with no active workspace, save it t
 		}
 		base += "IMPORTANT: Only read and edit files within this workspace. Do NOT access files from other workspaces.\n"
 		base += "\n## Workspace Memory\n" + memory
+	}
+	if goal != "" {
+		base += "\n\n## GOAL MODE ENABLED\n"
+		base += "You are in GOAL MODE. Your task is to achieve the following objective: " + goal + "\n"
+		base += "Iterate as many times as necessary using your tools. Only stop when the objective is fully reached.\n"
+		base += "If you believe the goal is achieved, start your final response with 'GOAL_REACHED: [summary of what was done]'.\n"
+		base += "If you encounter an error you can't solve, explain why and stop.\n"
 	}
 	return base
 }
@@ -683,7 +692,7 @@ func (a *Agent) Terminal() error {
 		shell = "/bin/bash"
 	}
 
-	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell, "", "")
+	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell, "", "", "")
 
 	fmt.Println("\033[36mEVA Terminal Mode\033[0m")
 	fmt.Println("Type \033[33m/exit\033[0m or \033[33mCtrl+D\033[0m to quit")
@@ -705,7 +714,17 @@ func (a *Agent) Terminal() error {
 		}
 
 		a.messages = append(a.messages, Message{Role: "user", Content: input})
-		if err := a.runAgentLoop(systemPrompt, true); err != nil {
+		
+		goalMode := false
+		task := input
+		if strings.HasPrefix(input, "/goal ") {
+			goalMode = true
+			task = strings.TrimPrefix(input, "/goal ")
+			// Update the last message content to just the goal description
+			a.messages[len(a.messages)-1].Content = task
+		}
+
+		if err := a.runAgentLoop(systemPrompt, true, goalMode); err != nil {
 			fmt.Printf("\033[31mError: %v\033[0m\n", err)
 		}
 	}
@@ -724,7 +743,7 @@ func (a *Agent) Interactive() error {
 		shell = "/bin/bash"
 	}
 
-	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell, "", "")
+	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell, "", "", "")
 
 	var prompt func(string) string
 
@@ -782,7 +801,17 @@ func (a *Agent) Interactive() error {
 		}
 
 		a.messages = append(a.messages, Message{Role: "user", Content: input})
-		if err := a.runAgentLoop(systemPrompt, a.cfg.Yes); err != nil {
+
+		goalMode := false
+		task := input
+		if strings.HasPrefix(input, "/goal ") {
+			goalMode = true
+			task = strings.TrimPrefix(input, "/goal ")
+			// Update the last message content to just the goal description
+			a.messages[len(a.messages)-1].Content = task
+		}
+
+		if err := a.runAgentLoop(systemPrompt, a.cfg.Yes, goalMode); err != nil {
 			fmt.Printf("\033[31mError: %v\033[0m\n", err)
 		}
 	}
@@ -790,8 +819,11 @@ func (a *Agent) Interactive() error {
 	return nil
 }
 
-func (a *Agent) runAgentLoop(systemPrompt string, autoConfirm bool) error {
+func (a *Agent) runAgentLoop(systemPrompt string, autoConfirm bool, goalMode bool) error {
 	maxIterations := 20
+	if goalMode {
+		maxIterations = 100 // Higher limit for long-term goals
+	}
 	for i := 0; i < maxIterations; i++ {
 		msgs := []map[string]any{{"role": "system", "content": systemPrompt}}
 		msgs = append(msgs, a.messagesForRequest()...)
@@ -801,7 +833,7 @@ func (a *Agent) runAgentLoop(systemPrompt string, autoConfirm bool) error {
 			"tools":       tools,
 			"tool_choice": "auto",
 		}
-		logEva("REQUEST", "iter=%d model=%s messages=%d", i+1, a.cfg.Model, len(msgs))
+		logEva("REQUEST", "iter=%d goal=%v model=%s messages=%d", i+1, goalMode, a.cfg.Model, len(msgs))
 		resp, err := a.sendRequest(reqBody)
 		if err != nil {
 			logEva("ERROR", "request failed: %v", err)
@@ -812,6 +844,14 @@ func (a *Agent) runAgentLoop(systemPrompt string, autoConfirm bool) error {
 			logEva("ERROR", "handleResponse: %v", err)
 			return err
 		}
+		
+		if goalMode && !hasMore {
+			// In goal mode, check if the assistant explicitly said the goal is reached.
+			// If not, and it just gave a response without tools, we might want to prompt it to continue
+			// if the goal isn't clearly met. But for now, we'll trust the agent's final answer.
+			// We can add a specialized check here if needed.
+		}
+
 		if toolResult != "" {
 			logEva("TOOL_RESULT", "%.200s", toolResult)
 		}
@@ -822,7 +862,7 @@ func (a *Agent) runAgentLoop(systemPrompt string, autoConfirm bool) error {
 	return nil
 }
 
-func (a *Agent) Execute(task string, interactive bool) error {
+func (a *Agent) Execute(task string, goalMode bool) error {
 	a.output.Reset()
 	pwd := a.cfg.WorkspacePath
 	if pwd == "" {
@@ -846,10 +886,30 @@ func (a *Agent) Execute(task string, interactive bool) error {
 		}
 	}
 
-	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell, memory, a.cfg.WorkspaceEvaDir)
-	logEva("USER", "%s", task)
+	goal := ""
+	if goalMode || strings.HasPrefix(task, "/goal ") {
+		goalMode = true
+		if strings.HasPrefix(task, "/goal ") {
+			task = strings.TrimPrefix(task, "/goal ")
+		}
+		goal = task
+
+		if a.cfg.OnlyGoalOnAiGatiator {
+			gw := a.cfg.Gateway
+			if gw == "" {
+				gw = GatewayURL
+			}
+			if !strings.Contains(gw, "localhost:1313") && !strings.Contains(gw, "127.0.0.1:1313") {
+				return fmt.Errorf("🚫 Comando /goal bloqueado: Para evitar custos excessivos, o modo goal só é permitido usando o gateway local AI-gatiator.")
+			}
+		}
+	}
+
+	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell, memory, a.cfg.WorkspaceEvaDir, goal)
+
+	logEva("USER", "goal=%v task=%s", goalMode, task)
 	a.messages = append(a.messages, Message{Role: "user", Content: task})
-	return a.runAgentLoop(systemPrompt, a.cfg.Yes)
+	return a.runAgentLoop(systemPrompt, a.cfg.Yes, goalMode)
 }
 
 func (a *Agent) sendRequest(reqBody map[string]any) ([]byte, error) {
