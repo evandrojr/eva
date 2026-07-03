@@ -975,10 +975,19 @@ button { padding: 12px 16px; font-size: 14px; }
                         formData.append('command', input);
                         if (currentSessionId) formData.append('session_id', currentSessionId);
                         if (currentWorkspaceId) formData.append('workspace_id', currentWorkspaceId);
-                        ['model','gateway','firecrawl'].forEach(k => {
-                                const v = localStorage.getItem('eva_'+k);
-                                if (v) formData.append(k, v);
-                        });
+                        const gwMode = localStorage.getItem('eva_gateway_mode') || 'gateway';
+                        if (gwMode === 'direct') {
+                                // In direct mode, don't send gateway — server derives URL from model
+                                ['model','firecrawl'].forEach(k => {
+                                        const v = localStorage.getItem('eva_'+k);
+                                        if (v) formData.append(k, v);
+                                });
+                        } else {
+                                ['model','gateway','firecrawl'].forEach(k => {
+                                        const v = localStorage.getItem('eva_'+k);
+                                        if (v) formData.append(k, v);
+                                });
+                        }
                         const maxCtx = localStorage.getItem('eva_max_context_tokens');
                         if (maxCtx) formData.append('max_context_tokens', maxCtx);
                         ['internet','read','write','delete','exec','root','verbose'].forEach(k => {
@@ -1121,6 +1130,7 @@ button { padding: 12px 16px; font-size: 14px; }
 
                                 if (cfg.gateway_mode) {
                                         document.getElementById('settings-gateway-mode').value = cfg.gateway_mode;
+                                        localStorage.setItem('eva_gateway_mode', cfg.gateway_mode);
                                 }
                                 toggleGatewayMode();
 
@@ -1169,6 +1179,7 @@ button { padding: 12px 16px; font-size: 14px; }
                 document.getElementById('save-settings-btn').addEventListener('click', () => {
                         const cfg = {};
                         cfg.gateway_mode = document.getElementById('settings-gateway-mode').value;
+                        localStorage.setItem('eva_gateway_mode', cfg.gateway_mode);
                         ['model','gateway','firecrawl'].forEach(k => {
                                 const v = document.getElementById('settings-'+k).value;
                                 cfg[k] = v;

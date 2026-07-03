@@ -309,6 +309,34 @@ func runWeb(port string, lan bool, webFS embed.FS) error {
 	return runWebWithConfig(port, lan, false, webFS, false, "11333")
 }
 
+// deriveGatewayURL maps a model name to the correct API endpoint URL.
+// Used when gateway_mode is "direct" (user selected API direta).
+func deriveGatewayURL(model string) string {
+	m := strings.ToLower(model)
+	switch {
+	case strings.HasPrefix(m, "deepseek"):
+		return "https://api.deepseek.com/v1/chat/completions"
+	case strings.HasPrefix(m, "gpt-4o"):
+		return "https://api.openai.com/v1/chat/completions"
+	case strings.HasPrefix(m, "gpt-4"):
+		return "https://api.openai.com/v1/chat/completions"
+	case strings.HasPrefix(m, "gpt-3.5"):
+		return "https://api.openai.com/v1/chat/completions"
+	case strings.HasPrefix(m, "gpt"):
+		return "https://api.openai.com/v1/chat/completions"
+	case strings.HasPrefix(m, "o1") || strings.HasPrefix(m, "o3"):
+		return "https://api.openai.com/v1/chat/completions"
+	case strings.HasPrefix(m, "claude"):
+		return "https://api.anthropic.com/v1/messages"
+	case strings.HasPrefix(m, "gemini"):
+		return "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+	case strings.HasPrefix(m, "minimax"):
+		return "https://api.minimax.chat/v1/text/chatcompletion_v2"
+	default:
+		return "http://localhost:1313/v1/chat/completions"
+	}
+}
+
 // gatewayLogsURL derives the /logs endpoint from a full gateway chat URL.
 // e.g. "http://localhost:1313/v1/chat/completions" → "http://localhost:1313/logs"
 func gatewayLogsURL(gatewayURL string) string {
@@ -1007,6 +1035,14 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 
 		model := getVal("model")
 		gateway := getVal("gateway")
+
+		// When gateway_mode is "direct", derive API URL from model name
+		// instead of using the saved gateway value
+		gatewayMode, _ := savedCfg["gateway_mode"].(string)
+		if gatewayMode == "direct" {
+			gateway = deriveGatewayURL(model)
+		}
+
 		firecrawl := getVal("firecrawl")
 		llmKey := getVal("llm_api_key")
 		insecure := getBool("insecure_skip_verify")
@@ -1263,6 +1299,12 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		gateway := "http://localhost:1313/v1/chat/completions"
 		if g, ok := cfg["gateway"].(string); ok && g != "" {
 			gateway = g
+		}
+		// When gateway_mode is "direct", derive URL from model
+		gatewayMode, _ := cfg["gateway_mode"].(string)
+		if gatewayMode == "direct" {
+			modelName, _ := cfg["model"].(string)
+			gateway = deriveGatewayURL(modelName)
 		}
 		client := &http.Client{Timeout: 5 * time.Second}
 		resp, err := client.Get(strings.TrimSuffix(gateway, "/chat/completions"))
