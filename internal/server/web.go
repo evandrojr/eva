@@ -324,6 +324,45 @@ func gatewayLogsURL(gatewayURL string) string {
 	return u.String()
 }
 
+// ── Acesso restrito: apenas rede local ou Tailscale ────────────────────────
+// O eva não tem autenticação; quando exposto com -lan, qualquer host da rede
+// alcançava o painel (inclusive via IPv6 global). Este middleware só libera
+// clientes de loopback, da rede local (RFC1918/ULA) ou da Tailscale (CGNAT).
+
+func restrictedHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isAllowedClient(r.RemoteAddr) {
+			log.Printf("[NET] bloqueado acesso remoto de %s", r.RemoteAddr)
+			http.Error(w, "403 Forbidden — Eva é acessível apenas na rede local ou via Tailscale", http.StatusForbidden)
+			return
+		}
+		http.DefaultServeMux.ServeHTTP(w, r)
+	})
+}
+
+// isAllowedClient libera apenas origens locais/privadas. Retorna false para
+// endereços públicos (ex: IPv6 global, IPv4 público).
+func isAllowedClient(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() ||
+		ip.IsPrivate() || // RFC1918 (10/8, 172.16/12, 192.168/16) e IPv6 ULA (fc00::/7, inclui Tailscale)
+		ip.IsLinkLocalUnicast() ||
+		isCGNAT(ip) // 100.64.0.0/10 — Tailscale IPv4
+}
+
+// isCGNAT reporta 100.64.0.0/10 (carrier-grade NAT), faixa usada pela Tailscale.
+func isCGNAT(ip net.IP) bool {
+	ip4 := ip.To4()
+	return ip4 != nil && ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127
+}
+
 func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS, https bool, httpsPort string) error {
 	terminalEnabled = enableTerminal
 	killExistingEvaOnPort(port)
@@ -1316,6 +1355,11 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		tlsLn := &tlsAwareListener{Listener: ln, tlsConfig: tlsConfig}
 
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !isAllowedClient(r.RemoteAddr) {
+				log.Printf("[NET] bloqueado acesso remoto de %s", r.RemoteAddr)
+				http.Error(w, "403 Forbidden — Eva é acessível apenas na rede local ou via Tailscale", http.StatusForbidden)
+				return
+			}
 			if r.TLS == nil {
 				http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusMovedPermanently)
 				return
@@ -1328,7 +1372,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 	}
 
 	log.Printf("EVA Web http://localhost:%s", port)
-	return http.ListenAndServe(host+":"+port, nil)
+	return http.ListenAndServe(host+":"+port, restrictedHandler())
 }
 
 // generateSelfSignedCert creates a self-signed certificate if it doesn't exist
@@ -1558,6 +1602,7 @@ if cfgData, err := os.ReadFile(filepath.Join(home, ".eva", "config.json")); err 
 			"messages":    summaryPrompt,
 			"max_tokens":  2000,
 			"temperature": 0.3,
+			"stream":      false, // alguns gateways (ex: omniroute) assumem streaming se omitido
 		})
 
 		httpReq, err := http.NewRequest("POST", gatewayURL, strings.NewReader(string(reqBody)))
