@@ -832,6 +832,7 @@ func (a *Agent) runAgentLoop(systemPrompt string, autoConfirm bool, goalMode boo
 			"messages":    msgs,
 			"tools":       tools,
 			"tool_choice": "auto",
+			"stream":      false, // alguns gateways (ex: omniroute) assumem streaming se omitido
 		}
 		logEva("REQUEST", "iter=%d goal=%v model=%s messages=%d", i+1, goalMode, a.cfg.Model, len(msgs))
 		resp, err := a.sendRequest(reqBody)
