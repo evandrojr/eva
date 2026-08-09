@@ -1308,9 +1308,12 @@ button { padding: 12px 16px; font-size: 14px; }
                                 .replace(/\n+/g, ' ')
                                 .trim();
                         if (!clean) return;
-                        // Truncate to first 300 chars for TTS to avoid long synthesis
-                        if (clean.length > 300) {
-                                clean = clean.substring(0, 300) + '...';
+                        // Limite alto (~4000 chars) para não cortar respostas longas.
+                        // Com o supertonic serve o modelo fica quente e sintetiza
+                        // rápido (~1s de síntese por ~75 chars), dentro do timeout
+                        // de 120s do servidor.
+                        if (clean.length > 4000) {
+                                clean = clean.substring(0, 4000) + '...';
                         }
 
                         const provider = localStorage.getItem('eva_tts_provider') || 'native';

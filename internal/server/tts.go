@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -43,7 +45,11 @@ func Synthesize(req TTSRequest) ([]byte, string, error) {
 	}
 }
 
-// ── Supertonic (CLI) ──────────────────────────────────────────────────────
+// ── Supertonic ─────────────────────────────────────────────────────────────
+// Prefere o servidor local `supertonic serve` (modelo quente em memória,
+// gerenciado pelo systemd), com fallback para o CLI one-shot.
+
+const supertonicServeURL = "http://127.0.0.1:7788/v1/tts"
 
 var (
 	supertonicMu      sync.Mutex
@@ -69,14 +75,6 @@ func SynthesizeSupertonic(req TTSRequest) ([]byte, error) {
 		return nil, fmt.Errorf("supertonic CLI not installed — run: pip install supertonic")
 	}
 
-	tmpDir, err := os.MkdirTemp("", "eva-tts-*")
-	if err != nil {
-		return nil, fmt.Errorf("create temp dir: %w", err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	outPath := filepath.Join(tmpDir, "output.wav")
-
 	voice := req.Voice
 	if voice == "" {
 		voice = "M1"
@@ -86,10 +84,63 @@ func SynthesizeSupertonic(req TTSRequest) ([]byte, error) {
 		lang = "pt"
 	}
 
+	// Servidor com modelo quente é ~3x mais rápido (não paga load do modelo
+	// nem startup do Python a cada chamada).
+	if data, err := synthSupertonicServe(voice, lang, req.Text); err == nil {
+		return data, nil
+	} else {
+		log.Printf("[TTS] serve indisponível, usando CLI: %v", err)
+	}
+	return synthSupertonicCLI(voice, lang, req.Text)
+}
+
+func synthSupertonicServe(voice, lang, text string) ([]byte, error) {
+	body, err := json.Marshal(map[string]any{
+		"text":             text,
+		"voice":            voice,
+		"lang":             lang,
+		"max_chunk_length": 80,
+		"response_format":  "wav",
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, "POST", supertonicServeURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		data, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("serve retornou %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+	}
+	return io.ReadAll(resp.Body)
+}
+
+func synthSupertonicCLI(voice, lang, text string) ([]byte, error) {
+	tmpDir, err := os.MkdirTemp("", "eva-tts-*")
+	if err != nil {
+		return nil, fmt.Errorf("create temp dir: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	outPath := filepath.Join(tmpDir, "output.wav")
+
 	supertonicMu.Lock()
 	defer supertonicMu.Unlock()
 
-	args := []string{"tts", "-o", outPath, "--lang", lang, "--voice", voice, "--max-chunk-length", "80", req.Text}
+	args := []string{"tts", "-o", outPath, "--lang", lang, "--voice", voice, "--max-chunk-length", "80", text}
 
 	log.Printf("[TTS] Executing: supertonic %v", args)
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)

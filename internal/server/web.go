@@ -352,6 +352,45 @@ func gatewayLogsURL(gatewayURL string) string {
 	return u.String()
 }
 
+// ── Acesso restrito: apenas rede local ou Tailscale ────────────────────────
+// O eva não tem autenticação; quando exposto com -lan, qualquer host da rede
+// alcançava o painel (inclusive via IPv6 global). Este middleware só libera
+// clientes de loopback, da rede local (RFC1918/ULA) ou da Tailscale (CGNAT).
+
+func restrictedHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isAllowedClient(r.RemoteAddr) {
+			log.Printf("[NET] bloqueado acesso remoto de %s", r.RemoteAddr)
+			http.Error(w, "403 Forbidden — Eva é acessível apenas na rede local ou via Tailscale", http.StatusForbidden)
+			return
+		}
+		http.DefaultServeMux.ServeHTTP(w, r)
+	})
+}
+
+// isAllowedClient libera apenas origens locais/privadas. Retorna false para
+// endereços públicos (ex: IPv6 global, IPv4 público).
+func isAllowedClient(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() ||
+		ip.IsPrivate() || // RFC1918 (10/8, 172.16/12, 192.168/16) e IPv6 ULA (fc00::/7, inclui Tailscale)
+		ip.IsLinkLocalUnicast() ||
+		isCGNAT(ip) // 100.64.0.0/10 — Tailscale IPv4
+}
+
+// isCGNAT reporta 100.64.0.0/10 (carrier-grade NAT), faixa usada pela Tailscale.
+func isCGNAT(ip net.IP) bool {
+	ip4 := ip.To4()
+	return ip4 != nil && ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127
+}
+
 func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS, https bool, httpsPort string) error {
 	terminalEnabled = enableTerminal
 	killExistingEvaOnPort(port)
@@ -1033,6 +1072,11 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			return defaultVal
 		}
 
+		onlyGoalAi := false
+		if v, ok := savedCfg["only_goal_on_aigatiator"].(bool); ok {
+			onlyGoalAi = v
+		}
+
 		model := getVal("model")
 		gateway := getVal("gateway")
 
@@ -1060,11 +1104,12 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		}
 
 		agCfg := agent.Config{
-			Yes:                true,
-			PermInternet:       permInternet,
-			Verbose:            verbose,
-			InsecureSkipVerify: insecure,
-			OnTelegramMsg:      telegramMsgFn(),
+			Yes:                  true,
+			PermInternet:         permInternet,
+			Verbose:              verbose,
+			InsecureSkipVerify:   insecure,
+			OnTelegramMsg:        telegramMsgFn(),
+			OnlyGoalOnAiGatiator: onlyGoalAi,
 		}
 		if model != "" {
 			agCfg.Model = model
@@ -1139,7 +1184,13 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		// para evitar perda caso o usuário recarregue durante a execução
 		saveConversation(sessionID, r.FormValue("workspace_id"), wsName, ag)
 
-		execErr := ag.Execute(cmd, false)
+		goalMode := false
+		if strings.HasPrefix(cmd, "/goal ") {
+			goalMode = true
+			cmd = strings.TrimPrefix(cmd, "/goal ")
+		}
+
+		execErr := ag.Execute(cmd, goalMode)
 		var out string
 		if execErr != nil {
 			out = execErr.Error()
@@ -1346,6 +1397,11 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		tlsLn := &tlsAwareListener{Listener: ln, tlsConfig: tlsConfig}
 
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !isAllowedClient(r.RemoteAddr) {
+				log.Printf("[NET] bloqueado acesso remoto de %s", r.RemoteAddr)
+				http.Error(w, "403 Forbidden — Eva é acessível apenas na rede local ou via Tailscale", http.StatusForbidden)
+				return
+			}
 			if r.TLS == nil {
 				http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusMovedPermanently)
 				return
@@ -1358,7 +1414,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 	}
 
 	log.Printf("EVA Web http://localhost:%s", port)
-	return http.ListenAndServe(host+":"+port, nil)
+	return http.ListenAndServe(host+":"+port, restrictedHandler())
 }
 
 // generateSelfSignedCert creates a self-signed certificate if it doesn't exist
@@ -1588,6 +1644,7 @@ if cfgData, err := os.ReadFile(filepath.Join(home, ".eva", "config.json")); err 
 			"messages":    summaryPrompt,
 			"max_tokens":  2000,
 			"temperature": 0.3,
+			"stream":      false, // alguns gateways (ex: omniroute) assumem streaming se omitido
 		})
 
 		httpReq, err := http.NewRequest("POST", gatewayURL, strings.NewReader(string(reqBody)))
@@ -1738,8 +1795,8 @@ func registerFileTransferHandlers() {
 }
 
 // telegramAgentFn creates an agent function that reads saved config for gateway/model/api_key.
-func telegramAgentFn() func(chatID int64, sessionID string, text string) string {
-	// Load saved config once at startup
+func telegramAgentFn() func(chatID int64, sessionID string, text string, goalMode bool) string {
+	// ... (savedCfg loading same)
 	savedCfg := map[string]any{}
 	home, _ := os.UserHomeDir()
 	if cfgData, err := os.ReadFile(filepath.Join(home, ".eva", "config.json")); err == nil {
@@ -1750,23 +1807,28 @@ func telegramAgentFn() func(chatID int64, sessionID string, text string) string 
 	model, _ := savedCfg["model"].(string)
 	apiKey, _ := savedCfg["llm_api_key"].(string)
 	firecrawl, _ := savedCfg["firecrawl"].(string)
+	onlyGoalAi := false
+	if v, ok := savedCfg["only_goal_on_aigatiator"].(bool); ok {
+		onlyGoalAi = v
+	}
 	maxCtx := 0
 	if v, ok := savedCfg["max_context_tokens"].(float64); ok && v > 0 {
 		maxCtx = int(v)
 	}
 
-	return func(chatID int64, sessionID string, text string) string {
+	return func(chatID int64, sessionID string, text string, goalMode bool) string {
 		agCfg := agent.Config{
-			Yes:              true,
-			PermRead:         true,
-			PermWrite:        true,
-			PermInternet:     true,
-			Gateway:          gateway,
-			Model:            model,
-			APIKey:           apiKey,
-			FirecrawlKey:     firecrawl,
-			MaxContextTokens: maxCtx,
-			OnTelegramMsg:    telegramMsgFn(),
+			Yes:                  true,
+			PermRead:             true,
+			PermWrite:            true,
+			PermInternet:         true,
+			Gateway:              gateway,
+			Model:                model,
+			APIKey:               apiKey,
+			FirecrawlKey:         firecrawl,
+			MaxContextTokens:     maxCtx,
+			OnTelegramMsg:        telegramMsgFn(),
+			OnlyGoalOnAiGatiator: onlyGoalAi,
 		}
 		sessionMutex.Lock()
 		ag, ok := sessions[sessionID]
@@ -1775,7 +1837,7 @@ func telegramAgentFn() func(chatID int64, sessionID string, text string) string 
 			sessions[sessionID] = ag
 		}
 		sessionMutex.Unlock()
-		if err := ag.Execute(text, false); err != nil {
+		if err := ag.Execute(text, goalMode); err != nil {
 			return err.Error()
 		}
 		return ag.GetOutput()

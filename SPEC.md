@@ -149,6 +149,11 @@ eva -e "Add authentication to the API" -v
 - Support status transitions: todo → in_progress → done
 - Track task evolution over time
 
+#### F6: Goal Command
+- Implement iterative loop until objective is achieved
+- Accessible via Web and Telegram
+- See [requirements/goal-command.md](requirements/goal-command.md) for details
+
 ### 4.2 System Prompt Template
 
 ```
