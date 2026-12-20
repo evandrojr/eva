@@ -391,6 +391,38 @@ func isCGNAT(ip net.IP) bool {
 	return ip4 != nil && ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127
 }
 
+// listenScoped abre os listeners da porta. Com host vazio (-lan) escuta em todas
+// as interfaces, dual-stack. Com host "localhost" escuta no loopback IPv4 E IPv6:
+// o navegador pode resolver "localhost" para ::1 e, se só houver IPv4 no ar, a
+// conexão é recusada (ERR_CONNECTION_REFUSED) mesmo com o eva rodando.
+func listenScoped(host, port string) ([]net.Listener, error) {
+	if host == "" {
+		ln, err := net.Listen("tcp", ":"+port)
+		if err != nil {
+			return nil, err
+		}
+		return []net.Listener{ln}, nil
+	}
+	if host != "localhost" {
+		ln, err := net.Listen("tcp", host+":"+port)
+		if err != nil {
+			return nil, err
+		}
+		return []net.Listener{ln}, nil
+	}
+
+	v4, err := net.Listen("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		return nil, err
+	}
+	v6, err6 := net.Listen("tcp", "[::1]:"+port)
+	if err6 != nil {
+		log.Printf("[NET] loopback IPv6 indisponível (%v); seguindo só com IPv4", err6)
+		return []net.Listener{v4}, nil
+	}
+	return []net.Listener{v4, v6}, nil
+}
+
 func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS, https bool, httpsPort string) error {
 	terminalEnabled = enableTerminal
 	killExistingEvaOnPort(port)
@@ -1392,18 +1424,34 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			return fmt.Errorf("erro carregando certificado: %v", err)
 		}
 
-		ln, err := net.Listen("tcp", host+":"+httpsPort)
+		listeners, err := listenScoped(host, httpsPort)
 		if err != nil {
 			return fmt.Errorf("erro ouvindo porta %s: %v", httpsPort, err)
 		}
 
-		tlsConfig := &tls.Config{Certificates: []tls.Certificate{cert}}
-		tlsLn := &tlsAwareListener{Listener: ln, tlsConfig: tlsConfig}
+		tsCert := loadTailscaleCert(certDir)
+		tlsConfig := &tls.Config{
+			Certificates: []tls.Certificate{cert},
+			GetCertificate: func(hi *tls.ClientHelloInfo) (*tls.Certificate, error) {
+				if tsCert != nil && strings.HasSuffix(hi.ServerName, ".ts.net") {
+					return tsCert, nil
+				}
+				return &cert, nil
+			},
+		}
+		tlsLn := func(ln net.Listener) net.Listener {
+			return &tlsAwareListener{Listener: ln, tlsConfig: tlsConfig}
+		}
 
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !isAllowedClient(r.RemoteAddr) {
 				log.Printf("[NET] bloqueado acesso remoto de %s", r.RemoteAddr)
 				http.Error(w, "403 Forbidden — Eva é acessível apenas na rede local ou via Tailscale", http.StatusForbidden)
+				return
+			}
+			if r.TLS == nil && isLoopbackRequest(r) {
+				// http://localhost é contexto seguro (mic funciona) e dispensa certificado.
+				http.DefaultServeMux.ServeHTTP(w, r)
 				return
 			}
 			if r.TLS == nil {
@@ -1414,11 +1462,22 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		})
 
 		log.Printf("EVA Web HTTPS on https://localhost:%s , HTTP->HTTPS redirect on http://localhost:%s", httpsPort, httpsPort)
-		return http.Serve(tlsLn, handler)
+		for _, ln := range listeners[:len(listeners)-1] {
+			go http.Serve(tlsLn(ln), handler)
+		}
+		return http.Serve(tlsLn(listeners[len(listeners)-1]), handler)
 	}
 
 	log.Printf("EVA Web http://localhost:%s", port)
-	return http.ListenAndServe(host+":"+port, restrictedHandler())
+	listeners, err := listenScoped(host, port)
+	if err != nil {
+		return fmt.Errorf("erro ouvindo porta %s: %v", port, err)
+	}
+	handler := restrictedHandler()
+	for _, ln := range listeners[:len(listeners)-1] {
+		go http.Serve(ln, handler)
+	}
+	return http.Serve(listeners[len(listeners)-1], handler)
 }
 
 // generateSelfSignedCert creates a self-signed certificate if it doesn't exist
@@ -2071,4 +2130,45 @@ func firstNonLoopbackIP() string {
 		}
 	}
 	return ""
+}
+
+// isLoopbackRequest informa se a requisição vem do próprio host e usa localhost/127.0.0.1.
+func isLoopbackRequest(r *http.Request) bool {
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil || !net.ParseIP(ip).IsLoopback() {
+		return false
+	}
+	h, _, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		h = r.Host
+	}
+	return h == "localhost" || h == "127.0.0.1" || h == "[::1]" || h == "::1"
+}
+
+// loadTailscaleCert obtém (via `tailscale cert`) um certificado confiável para o
+// domínio .ts.net desta máquina. Retorna nil se o Tailscale não estiver disponível.
+func loadTailscaleCert(certDir string) *tls.Certificate {
+	out, err := exec.Command("tailscale", "status", "--json").Output()
+	if err != nil {
+		return nil
+	}
+	var st struct {
+		CertDomains []string
+	}
+	if json.Unmarshal(out, &st) != nil || len(st.CertDomains) == 0 {
+		return nil
+	}
+	domain := st.CertDomains[0]
+	crt := filepath.Join(certDir, "ts.crt")
+	key := filepath.Join(certDir, "ts.key")
+	if b, err := exec.Command("tailscale", "cert", "--cert-file", crt, "--key-file", key, domain).CombinedOutput(); err != nil {
+		log.Printf("[HTTPS] tailscale cert falhou: %v: %s", err, strings.TrimSpace(string(b)))
+		return nil
+	}
+	c, err := tls.LoadX509KeyPair(crt, key)
+	if err != nil {
+		return nil
+	}
+	log.Printf("[HTTPS] certificado Tailscale ativo para %s", domain)
+	return &c
 }
