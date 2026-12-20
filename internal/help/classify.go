@@ -1,0 +1,245 @@
+// Package help implementa o pedido de ajuda da dona Zete ao filho (Júnior):
+// classificação determinística da fala (sem LLM), cliente Matrix mínimo e
+// montagem da chamada 1:1. A orquestração (voz, SMS, ligação) fica em
+// internal/server/help.go.
+package help
+
+import (
+	"strings"
+	"unicode"
+)
+
+// Level é a gravidade do pedido.
+type Level string
+
+const (
+	LevelNone      Level = ""
+	LevelRecado    Level = "recado"
+	LevelAjuda     Level = "ajuda"
+	LevelEmergency Level = "emergencia"
+)
+
+// Label devolve o nível em maiúsculas para a mensagem ao filho.
+func (l Level) Label() string {
+	switch l {
+	case LevelRecado:
+		return "RECADO"
+	case LevelAjuda:
+		return "AJUDA"
+	case LevelEmergency:
+		return "EMERGÊNCIA"
+	}
+	return ""
+}
+
+// Result é a classificação de uma fala.
+type Result struct {
+	Level   Level
+	Message string // só no recado: o texto a enviar (sem o gatilho)
+	Matched string // gatilho que casou, para o log
+}
+
+// Normalize minúscula, sem acentos nem pontuação, palavras separadas por
+// um espaço.
+func Normalize(s string) string {
+	return strings.Join(normWords(s), " ")
+}
+
+var accentReplacer = strings.NewReplacer(
+	"á", "a", "à", "a", "â", "a", "ã", "a", "ä", "a",
+	"é", "e", "è", "e", "ê", "e", "ë", "e",
+	"í", "i", "ì", "i", "î", "i", "ï", "i",
+	"ó", "o", "ò", "o", "ô", "o", "õ", "o", "ö", "o",
+	"ú", "u", "ù", "u", "û", "u", "ü", "u",
+	"ç", "c",
+)
+
+func stripAccents(s string) string { return accentReplacer.Replace(s) }
+
+func normWords(s string) []string {
+	s = strings.ToLower(s)
+	s = stripAccents(s)
+	return strings.FieldsFunc(s, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+}
+
+// containsPhrase procura a frase (já normalizada) como sequência de palavras.
+func containsPhrase(norm, phrase string) bool {
+	return strings.Contains(" "+norm+" ", " "+phrase+" ")
+}
+
+var emergencyPhrases = []string{
+	"socorro",
+	"estou passando mal", "to passando mal", "tou passando mal", "passando mal",
+	"dor no peito", "dor forte no peito",
+	"nao consigo levantar", "nao consigo me levantar", "nao consigo levantar me",
+	"nao consigo me mexer", "nao consigo mexer",
+	"falta de ar", "nao consigo respirar",
+	"eu cai", "acabei de cair", "cai no chao", "cai da cama", "cai e", "me machuquei",
+}
+
+var ajudaPhrases = []string{
+	"me liga", "me ligue", "me ligar", "liga pra mim", "liga para mim",
+	"preciso de ajuda", "preciso de voce", "preciso do meu filho",
+	"nao estou bem", "nao to bem", "nao tou bem", "nao me sinto bem",
+	"estou me sentindo mal", "me sentindo mal",
+}
+
+// Prefixos de recado (normalizados). A mensagem é o que vem depois, sem um
+// "que" inicial.
+var recadoPrefixes = []string{
+	"fala com meu filho", "fale com meu filho", "falar com meu filho",
+	"fala pro meu filho", "fala para o meu filho", "fale pro meu filho", "fale para o meu filho",
+	"fala com o junior", "fale com o junior", "fala pro junior", "fale pro junior",
+	"fala para o junior", "fale para o junior",
+	"fala com evandro", "fala com o evandro", "fala pro evandro",
+	"manda um recado pro meu filho", "manda um recado para o meu filho",
+	"manda um recado pro junior", "manda um recado para o junior",
+	"manda um recado ao junior", "manda um recado ao meu filho",
+	"mande um recado pro junior", "mande um recado para o junior", "mande um recado pro meu filho",
+	"manda recado pro junior", "manda recado pro meu filho",
+	"manda uma mensagem pro junior", "manda uma mensagem pro meu filho",
+	"manda mensagem pro junior", "manda mensagem pro meu filho",
+	"diz pro meu filho", "diga pro meu filho", "diz pro junior", "diga pro junior",
+	"avisa meu filho", "avisa o junior", "avise o junior", "avise meu filho",
+}
+
+// Classify aplica as regras. Emergência vence tudo (mesmo dentro de um
+// recado), depois recado explícito, depois ajuda. Qualquer outra fala devolve
+// LevelNone e segue para o agente. A palavra de ativação ("Oi Eva") é
+// ignorada se vier no começo.
+func Classify(text string) Result {
+	words := normWords(text)
+	words = dropWake(words)
+	if len(words) == 0 {
+		return Result{}
+	}
+	n := strings.Join(words, " ")
+
+	for _, p := range emergencyPhrases {
+		if containsPhrase(n, p) {
+			return Result{Level: LevelEmergency, Matched: p}
+		}
+	}
+	// "caí" com acento é inequívoco; sem acento, o STT às vezes o tira, mas
+	// "cai" sozinho também é "cai" (verbo): só vale em fala curta.
+	if hasAccentedCai(text) || (len(words) <= 3 && containsPhrase(n, "cai")) {
+		return Result{Level: LevelEmergency, Matched: "caí"}
+	}
+
+	if r, ok := matchRecado(text); ok {
+		return r
+	}
+
+	for _, p := range ajudaPhrases {
+		if containsPhrase(n, p) {
+			return Result{Level: LevelAjuda, Matched: p}
+		}
+	}
+	return Result{}
+}
+
+func hasAccentedCai(text string) bool {
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r)
+	}) {
+		if w == "caí" {
+			return true
+		}
+	}
+	return false
+}
+
+// dropWake remove "oi eva" / "ei eva" / "eva" iniciais.
+func dropWake(w []string) []string {
+	if len(w) >= 2 && (w[0] == "oi" || w[0] == "ei" || w[0] == "ola") && w[1] == "eva" {
+		return w[2:]
+	}
+	if len(w) >= 1 && w[0] == "eva" {
+		return w[1:]
+	}
+	return w
+}
+
+func matchRecado(text string) (Result, bool) {
+	orig := strings.FieldsFunc(text, func(r rune) bool {
+		return unicode.IsSpace(r)
+	})
+	// Palavras originais e normalizadas alinhadas 1:1 (a normalização de uma
+	// palavra pode esvaziá-la, e então ela é pulada nas duas listas).
+	var o, nw []string
+	for _, w := range orig {
+		k := normWords(w)
+		if len(k) == 0 {
+			continue
+		}
+		o = append(o, strings.Trim(w, " "))
+		nw = append(nw, strings.Join(k, " "))
+	}
+	if len(nw) >= 2 && (nw[0] == "oi" || nw[0] == "ei" || nw[0] == "ola") && nw[1] == "eva" {
+		o, nw = o[2:], nw[2:]
+	} else if len(nw) >= 1 && nw[0] == "eva" {
+		o, nw = o[1:], nw[1:]
+	}
+	head := " " + strings.Join(nw, " ") + " "
+	best := ""
+	for _, p := range recadoPrefixes {
+		if strings.HasPrefix(head, " "+p+" ") && len(p) > len(best) {
+			best = p
+		}
+	}
+	if best == "" {
+		return Result{}, false
+	}
+	k := len(strings.Fields(best))
+	rest := o[k:]
+	restN := nw[k:]
+	if len(restN) > 0 && restN[0] == "que" {
+		rest = rest[1:]
+	}
+	msg := strings.TrimSpace(strings.Join(rest, " "))
+	msg = strings.TrimLeft(msg, ",.:;!?-– ")
+	return Result{Level: LevelRecado, Message: strings.TrimSpace(msg), Matched: best}, true
+}
+
+// Confirm é a resposta ao "Posso mandar?".
+type Confirm int
+
+const (
+	ConfirmUnknown Confirm = iota
+	ConfirmYes
+	ConfirmNo
+)
+
+var yesPhrases = []string{
+	"sim", "pode mandar", "pode enviar", "pode", "manda", "mande", "envia",
+	"isso", "isso mesmo", "confirma", "confirmo", "ta bom", "certo",
+}
+var noPhrases = []string{
+	"nao", "deixa", "deixa pra la", "cancela", "cancelar", "esquece", "nao manda", "nao deixa",
+}
+
+// ParseConfirm interpreta "sim"/"pode mandar" e "não, deixa". Só a fala
+// curta conta, para o eco da voz do próprio EVA não confirmar nada.
+func ParseConfirm(text string) Confirm {
+	words := dropWake(normWords(text))
+	if len(words) == 0 || len(words) > 5 {
+		return ConfirmUnknown
+	}
+	n := strings.Join(words, " ")
+	if words[0] == "nao" {
+		return ConfirmNo
+	}
+	for _, p := range noPhrases {
+		if n == p || containsPhrase(n, p) && strings.HasPrefix(n, p) {
+			return ConfirmNo
+		}
+	}
+	for _, p := range yesPhrases {
+		if n == p || strings.HasPrefix(n, p+" ") {
+			return ConfirmYes
+		}
+	}
+	return ConfirmUnknown
+}

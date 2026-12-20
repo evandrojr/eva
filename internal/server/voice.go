@@ -455,8 +455,10 @@ func runVoicePipeline(ctx context.Context, s voiceSettings, logger *slog.Logger)
 			// Bipe curto de confirmação ("te ouvi") — sem GUI, o ouvido
 			// precisa dar feedback sonoro. Em goroutine para não atrasar
 			// a captura da fala seguinte.
+			theHelp.markWake()
 			go playEarcon(s, earconWAV(880, 120, 0.35))
 		},
+		StayAwake:   theHelp.stayAwake,
 		WakeTrim:    time.Duration(s.WakeTrimMS) * time.Millisecond,
 		WakeTimeout: 5 * time.Second,
 	}
@@ -523,6 +525,15 @@ func handleVoiceUtterance(ctx context.Context, text string) error {
 		return nil
 	}
 	log.Printf("[VOICE] ouvido: %s", msg)
+
+	// Pedido de ajuda ao filho: regras determinísticas, antes do agente.
+	if reply, handled := helpVoiceHook(ctx, msg); handled {
+		if reply != "" {
+			appendVoiceConversation(msg, reply)
+			helpSpeak(reply)
+		}
+		return nil
+	}
 
 	reply := runVoiceAgent(msg)
 	appendVoiceConversation(msg, reply)

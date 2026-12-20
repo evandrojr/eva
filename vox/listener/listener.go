@@ -34,6 +34,11 @@ type Listener struct {
 	WakeTrim    time.Duration                    // descarta a cauda da chamada antes do VAD
 	WakeTimeout time.Duration                    // volta a aguardar a chamada se não houver fala
 
+	// StayAwake, quando presente, é consultado depois de cada fala tratada:
+	// se devolver >0, o ouvido continua aberto por essa duração, sem exigir
+	// a palavra de chamada (pergunta de confirmação: "Posso mandar?").
+	StayAwake func() time.Duration
+
 	// OnLevel, quando presente, recebe o nível RMS normalizado (0..1) de cada
 	// frame de áudio lido da captura. Usado para animar a onda da interface
 	// de acordo com o som que está sendo escutado.
@@ -70,6 +75,20 @@ func WakeTriggered(ctx context.Context) bool {
 	return triggered
 }
 
+type utteranceKey struct{}
+
+// WithUtterance guarda no contexto a fala (PCM) que originou a transcrição.
+func WithUtterance(ctx context.Context, u audio.Utterance) context.Context {
+	return context.WithValue(ctx, utteranceKey{}, u)
+}
+
+// UtteranceFrom devolve o áudio da fala que está sendo tratada (só o trecho
+// depois da palavra de chamada).
+func UtteranceFrom(ctx context.Context) (audio.Utterance, bool) {
+	u, ok := ctx.Value(utteranceKey{}).(audio.Utterance)
+	return u, ok
+}
+
 // Run escuta até o contexto ser cancelado, a captura terminar ou, em modo
 // "once", até a primeira transcrição bem-sucedida.
 func (l *Listener) Run(ctx context.Context, once bool) error {
@@ -103,6 +122,7 @@ func (l *Listener) Run(ctx context.Context, once bool) error {
 		wakeTimeout = 5 * time.Second
 	}
 
+	curTimeout := wakeTimeout
 	armed := l.Wake != nil // true: aguardando a chamada; false: transcrevendo
 	triggered := false
 	wakeAt := time.Time{}
@@ -122,6 +142,7 @@ func (l *Listener) Run(ctx context.Context, once bool) error {
 		}
 		armed = false
 		triggered = true
+		curTimeout = wakeTimeout
 		wakeAt = time.Now()
 		trimRemaining = trimBytes
 		l.VAD.Reset()
@@ -134,6 +155,7 @@ func (l *Listener) Run(ctx context.Context, once bool) error {
 			if triggered {
 				utteranceCtx = WithWakeTriggered(ctx)
 			}
+			utteranceCtx = WithUtterance(utteranceCtx, utterance)
 			transcribed, err := l.handle(utteranceCtx, utterance)
 			if err != nil {
 				return false, err
@@ -143,7 +165,16 @@ func (l *Listener) Run(ctx context.Context, once bool) error {
 			}
 		}
 		if processed && l.Wake != nil && !armed {
-			rearm()
+			if d := stayDuration(l); d > 0 {
+				curTimeout = d
+				// Conversa de seguimento (ex.: "Posso mandar?" → "sim"):
+				// segue ouvindo sem exigir a palavra de chamada de novo.
+				l.VAD.Reset()
+				triggered = true
+				wakeAt = time.Now()
+			} else {
+				rearm()
+			}
 		}
 		return false, nil
 	}
@@ -194,7 +225,7 @@ func (l *Listener) Run(ctx context.Context, once bool) error {
 					}
 				}
 				// Se a chamada ocorreu mas ninguém falou, volta a aguardar.
-				if !armed && !l.VAD.Active() && time.Since(wakeAt) > wakeTimeout {
+				if !armed && !l.VAD.Active() && time.Since(wakeAt) > curTimeout {
 					l.Logger.Debug("tempo de fala após chamada expirado")
 					rearm()
 				}
@@ -276,4 +307,11 @@ func (l *Listener) handle(ctx context.Context, utterance audio.Utterance) (bool,
 		return false, err
 	}
 	return true, nil
+}
+
+func stayDuration(l *Listener) time.Duration {
+	if l.StayAwake == nil {
+		return 0
+	}
+	return l.StayAwake()
 }

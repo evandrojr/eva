@@ -1,0 +1,9 @@
+{
+  "homeserver": "https://matrix.org",
+  "user_id": "@eva-zete:matrix.org",
+  "access_token": "COLE_O_TOKEN_AQUI",
+  "recipient": "@evandrojr-5acfc379d73408ce4f9570f3:gitter.im",
+  "recipient_phone": "+55DDDNUMERO_DO_JUNIOR",
+  "device_name": "A56 da dona Zete",
+  "emergency_192": false
+}
