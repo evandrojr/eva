@@ -426,6 +426,7 @@ func listenScoped(host, port string) ([]net.Listener, error) {
 
 func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS, https bool, httpsPort string) error {
 	terminalEnabled = enableTerminal
+	webPort = port
 	killExistingEvaOnPort(port)
 
 	// Hot-reload de ~/.eva/config.json

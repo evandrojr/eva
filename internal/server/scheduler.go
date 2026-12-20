@@ -17,15 +17,25 @@ import (
 type ScheduledTask struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
-	Schedule    string `json:"schedule"`    // daily@HH:MM, weekly@DDD-HH:MM, every@N, every@Nh
-	Task        string `json:"task"`        // prompt to send to Eva
+	Schedule    string `json:"schedule"` // daily@HH:MM, weekly@DDD-HH:MM, every@N, every@Nh
+	Task        string `json:"task"`     // prompt to send to Eva
 	Enabled     bool   `json:"enabled"`
 	WorkspaceID string `json:"workspace_id,omitempty"`
-	TZOffset    int    `json:"tz_offset"`   // minutes from UTC (same as JS getTimezoneOffset)
+	TZOffset    int    `json:"tz_offset"` // minutes from UTC (same as JS getTimezoneOffset)
 	LastRun     string `json:"last_run,omitempty"`
 	NextRun     string `json:"next_run,omitempty"`
 	LastResult  string `json:"last_result,omitempty"`
 	LastError   string `json:"last_error,omitempty"`
+
+	// Lembretes (kind="reminder"): sem LLM; notificação + som + voz + confirmação.
+	Kind          string `json:"kind,omitempty"`           // "" (agente) ou "reminder"
+	Message       string `json:"message,omitempty"`        // texto do lembrete
+	MessageBefore string `json:"message_before,omitempty"` // texto antes de start_date (vazio = só começa em start_date)
+	MessageAfter  string `json:"message_after,omitempty"`  // texto depois da janela (vazio = para)
+	StartDate     string `json:"start_date,omitempty"`     // AAAA-MM-DD, primeiro dia
+	Days          int    `json:"days,omitempty"`           // dias de duração a partir de start_date (0 = sem fim)
+	RetryMinutes  int    `json:"retry_minutes,omitempty"`  // repetir sem confirmação (padrão 10)
+	MaxRetries    int    `json:"max_retries,omitempty"`    // repetições (padrão 1; -1 = nenhuma)
 }
 
 type Scheduler struct {
@@ -69,7 +79,7 @@ func loadSchedulerTasks() []ScheduledTask {
 	now := time.Now()
 	for i := range tasks {
 		if tasks[i].Enabled {
-			tasks[i].NextRun = calcNextRun(tasks[i].Schedule, tasks[i].TZOffset, now)
+			tasks[i].NextRun = taskNextRun(tasks[i], now)
 		} else {
 			tasks[i].NextRun = ""
 		}
@@ -228,12 +238,23 @@ func (s *Scheduler) check() {
 	now := time.Now()
 	updated := false
 
+	s.checkReminderRetries(now)
+
 	for i := range tasks {
 		if !tasks[i].Enabled || tasks[i].NextRun == "" {
 			continue
 		}
 		next, err := time.Parse(time.RFC3339, tasks[i].NextRun)
 		if err != nil || now.Before(next) {
+			continue
+		}
+
+		if tasks[i].Kind == "reminder" {
+			tasks[i].LastRun = now.Format(time.RFC3339)
+			tasks[i].LastResult = truncate(s.fireReminder(tasks[i], now), 500)
+			tasks[i].LastError = ""
+			tasks[i].NextRun = taskNextRun(tasks[i], now)
+			updated = true
 			continue
 		}
 
@@ -267,7 +288,7 @@ func (s *Scheduler) check() {
 
 		// Calculate next run
 		if tasks[i].Enabled {
-			tasks[i].NextRun = calcNextRun(tasks[i].Schedule, tasks[i].TZOffset, now)
+			tasks[i].NextRun = taskNextRun(tasks[i], now)
 		}
 		updated = true
 	}
@@ -439,13 +460,25 @@ func registerSchedulerHandlers() {
 			}
 			globalScheduler.mu.Lock()
 			now := time.Now()
-			task.NextRun = calcNextRun(task.Schedule, task.TZOffset, now)
+			task.NextRun = taskNextRun(task, now)
 			if task.ID == "" {
 				task.ID = fmt.Sprintf("t%d", now.UnixNano())
 			}
-			globalScheduler.tasks = append(globalScheduler.tasks, task)
+			// Upsert: um id já existente é substituído (reaplicar lembretes não duplica).
+			replaced := false
+			for i := range globalScheduler.tasks {
+				if globalScheduler.tasks[i].ID == task.ID {
+					globalScheduler.tasks[i] = task
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				globalScheduler.tasks = append(globalScheduler.tasks, task)
+			}
+			snapshot := append([]ScheduledTask(nil), globalScheduler.tasks...)
 			globalScheduler.mu.Unlock()
-			saveSchedulerTasks(globalScheduler.tasks)
+			saveSchedulerTasks(snapshot)
 			json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 
 		case "PUT":
@@ -460,7 +493,7 @@ func registerSchedulerHandlers() {
 			now := time.Now()
 			for i := range updates {
 				if updates[i].Enabled {
-					updates[i].NextRun = calcNextRun(updates[i].Schedule, updates[i].TZOffset, now)
+					updates[i].NextRun = taskNextRun(updates[i], now)
 				} else {
 					updates[i].NextRun = ""
 				}
@@ -471,10 +504,32 @@ func registerSchedulerHandlers() {
 			saveSchedulerTasks(updates)
 			json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 
+		case "DELETE":
+			id := r.URL.Query().Get("id")
+			if id == "" {
+				http.Error(w, "id obrigatório", 400)
+				return
+			}
+			if globalScheduler == nil {
+				globalScheduler = NewScheduler()
+			}
+			globalScheduler.mu.Lock()
+			kept := globalScheduler.tasks[:0:0]
+			for _, t := range globalScheduler.tasks {
+				if t.ID != id {
+					kept = append(kept, t)
+				}
+			}
+			globalScheduler.tasks = kept
+			globalScheduler.mu.Unlock()
+			saveSchedulerTasks(kept)
+			json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+
 		default:
 			http.Error(w, "method not allowed", 405)
 		}
 	})
+	registerReminderHandlers()
 }
 
 func getSchedulerTasks() []ScheduledTask {
