@@ -2,6 +2,7 @@ package stt
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -128,5 +129,44 @@ func TestVoxtypeErrors(t *testing.T) {
 	}
 	if _, err := client.Transcribe(context.Background(), Audio{}); err == nil {
 		t.Fatal("esperava erro para áudio vazio")
+	}
+}
+
+func TestVoxtypeNoSpeech(t *testing.T) {
+	cases := []struct {
+		name   string
+		script string
+	}{
+		// Wrapper antigo: UnknownValueError virava `return 1` sem nada no stderr.
+		{"wrapper antigo sai 1 em silêncio", "exit 1\n"},
+		{"wrapper novo avisa fala não reconhecida", "echo 'google stt: fala não reconhecida (UnknownValueError)' >&2\nexit 1\n"},
+		{"saída vazia com sucesso", "printf 'Loading audio file: x.wav\\n'\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client, err := NewVoxtype(VoxtypeConfig{Binary: writeFakeBinary(t, tc.script)}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = client.Transcribe(context.Background(), sampleAudio())
+			if !errors.Is(err, ErrNoSpeech) {
+				t.Fatalf("erro = %v; esperava ErrNoSpeech", err)
+			}
+		})
+	}
+}
+
+func TestVoxtypeFalhaDeRedeNaoEhNoSpeech(t *testing.T) {
+	script := "echo 'google stt: network unreachable' >&2\nexit 1\n"
+	client, err := NewVoxtype(VoxtypeConfig{Binary: writeFakeBinary(t, script)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Transcribe(context.Background(), sampleAudio())
+	if err == nil || errors.Is(err, ErrNoSpeech) {
+		t.Fatalf("erro = %v; falha de rede não deve virar ErrNoSpeech", err)
+	}
+	if !strings.Contains(err.Error(), "network unreachable") {
+		t.Errorf("erro perdeu o stderr do wrapper: %v", err)
 	}
 }

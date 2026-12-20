@@ -1,6 +1,16 @@
 package server
 
-import "testing"
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/eva/agent/internal/agent"
+	"github.com/evandrojr/vox/stt"
+)
 
 func TestVoiceMessage(t *testing.T) {
 	tests := []struct {
@@ -48,6 +58,9 @@ func TestDefaultVoiceSettings(t *testing.T) {
 	if s.PiperSpeed != 0.85 || s.PiperPause != 0.5 {
 		t.Errorf("fala padrão = speed %.2f pause %.2f; quero a da Bonequinha (0.85/0.5)", s.PiperSpeed, s.PiperPause)
 	}
+	if s.FollowUpMS <= 0 {
+		t.Error("depois de um 'não entendi' o ouvido deve esperar a repetição (voice_followup_ms)")
+	}
 }
 
 func TestSpeakable(t *testing.T) {
@@ -91,5 +104,53 @@ func TestEarconWAV(t *testing.T) {
 	// 120 ms a 16 kHz mono s16 ≈ 3840 bytes de dados + 44 de cabeçalho.
 	if len(wav) < 3800 || len(wav) > 4000 {
 		t.Errorf("tamanho inesperado: %d bytes", len(wav))
+	}
+}
+
+func TestVoiceMissMessage(t *testing.T) {
+	tests := []struct {
+		name     string
+		reason   error
+		followUp bool
+		want     string
+	}{
+		{"fala não reconhecida com repetição", stt.ErrNoSpeech, true, "Não entendi. Pode repetir, por favor?"},
+		{"fala não reconhecida sem repetição", stt.ErrNoSpeech, false, "Não entendi o que você disse."},
+		{"erro de rede com repetição", errors.New("google stt: sem rede"), true, "Tive um problema para ouvir. Pode repetir, por favor?"},
+		{"erro de rede sem repetição", errors.New("google stt: sem rede"), false, "Tive um problema para ouvir você. Tente de novo."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := voiceMissMessage(tt.reason, tt.followUp); got != tt.want {
+				t.Errorf("voiceMissMessage = %q; quero %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAppendVoiceNotice(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	appendVoiceNotice("Não entendi. Pode repetir, por favor?")
+	appendVoiceNotice("aviso repetido em menos de 60 s não deve entrar")
+
+	path := filepath.Join(home, ".eva", "conversations", "voz.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var msgs []agent.Message
+	if err := json.Unmarshal(data, &msgs); err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 1 {
+		t.Fatalf("mensagens = %d; o segundo aviso deveria ser suprimido pelo limite de 60 s", len(msgs))
+	}
+	if msgs[0].Role != "assistant" || !strings.Contains(msgs[0].Content, "⚠️ Não entendi") {
+		t.Errorf("aviso gravado errado: %+v", msgs[0])
+	}
+	if _, err := os.Stat(filepath.Join(home, ".eva", "voice_notice_at")); err != nil {
+		t.Errorf("marca de limite de aviso não foi gravada: %v", err)
 	}
 }

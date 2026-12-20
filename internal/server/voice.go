@@ -11,6 +11,11 @@ package server
 //	voice_enabled            bool   (padrão true)
 //	voice_wake_word          string ("hey_jarvis" — a Bonequinha usa "alexa";
 //	                                palavras diferentes evitam resposta dupla)
+//	voice_wake_words         []string (nomes extras aceitos além de
+//	                                voice_wake_word, p.ex. "eva" registrado em
+//	                                ~/.eva/wake.json com modelo próprio)
+//	voice_followup_ms        int    (8000 — depois de um "não entendi", escuta
+//	                                a repetição sem exigir a palavra de chamada)
 //	voice_wake_python        string (~/.local/share/bonequinha/python/.venv/bin/python)
 //	voice_wake_script        string (~/.local/share/bonequinha/python/wake_sidecar.py)
 //	voice_wake_threshold     float  (0.5)
@@ -48,6 +53,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -79,12 +85,14 @@ type voiceSettings struct {
 	Enabled bool
 
 	WakeWord         string
+	WakeWords        []string
 	WakePython       string
 	WakeScript       string
 	WakeThreshold    float64
 	WakeVADThreshold float64
 	WakeHoldMS       int
 	WakeTrimMS       int
+	FollowUpMS       int
 
 	STTBinary   string
 	STTEngine   string
@@ -129,6 +137,7 @@ func defaultVoiceSettings() voiceSettings {
 		WakeVADThreshold: 0.5,
 		WakeHoldMS:       1000,
 		WakeTrimMS:       150,
+		FollowUpMS:       8000,
 		STTBinary:        "/usr/lib/voxtype/voxtype-onnx-avx2",
 		STTEngine:        "parakeet",
 		STTModel:         filepath.Join(home, ".local", "share", "voxtype", "models", "parakeet-tdt-0.6b-v3-int8"),
@@ -202,12 +211,14 @@ func loadVoiceSettings() voiceSettings {
 
 	boolFrom("voice_enabled", &s.Enabled)
 	str("voice_wake_word", &s.WakeWord)
+	strList("voice_wake_words", &s.WakeWords)
 	str("voice_wake_python", &s.WakePython)
 	str("voice_wake_script", &s.WakeScript)
 	num("voice_wake_threshold", &s.WakeThreshold)
 	num("voice_wake_vad_threshold", &s.WakeVADThreshold)
 	integer("voice_wake_hold_ms", &s.WakeHoldMS)
 	integer("voice_wake_trim_ms", &s.WakeTrimMS)
+	integer("voice_followup_ms", &s.FollowUpMS)
 	str("voice_stt_binary", &s.STTBinary)
 	str("voice_stt_engine", &s.STTEngine)
 	str("voice_stt_model", &s.STTModel)
@@ -463,6 +474,7 @@ func runVoicePipeline(ctx context.Context, s voiceSettings, logger *slog.Logger)
 	}
 	wakeDetector, err := wake.New(wake.Config{
 		Word:         s.WakeWord,
+		Words:        s.WakeWords,
 		Command:      s.WakePython,
 		Args:         []string{s.WakeScript},
 		Threshold:    s.WakeThreshold,
@@ -493,6 +505,12 @@ func runVoicePipeline(ctx context.Context, s voiceSettings, logger *slog.Logger)
 		StayAwake:   theHelp.stayAwake,
 		WakeTrim:    time.Duration(s.WakeTrimMS) * time.Millisecond,
 		WakeTimeout: 5 * time.Second,
+		// Antes, STT vazio/erro só virava log: o dono falava e não recebia
+		// resposta nem aviso. Agora leva retorno sonoro e escrito.
+		OnTranscribeFail: func(ctx context.Context, reason error, dur time.Duration) bool {
+			return handleVoiceMiss(ctx, s, reason, dur)
+		},
+		FollowUpTimeout: time.Duration(s.FollowUpMS) * time.Millisecond,
 	}
 
 	// Diagnóstico opcional (EVA_VOICE_DEBUG=1): loga o pico de RMS por segundo,
@@ -571,6 +589,77 @@ func handleVoiceUtterance(ctx context.Context, text string) error {
 	appendVoiceConversation(msg, reply)
 	speakVoice(speakable(reply, 3), settings)
 	return nil
+}
+
+// handleVoiceMiss dá retorno ao dono quando o STT não entende a fala (antes
+// só um log INFO/WARN aparecia e o EVA ficava em silêncio): registra o motivo
+// no log, escreve um aviso na conversa "voz" (visível na Web UI), toca um
+// bipe grave de erro e fala "Não entendi, pode repetir?". Devolve true para o
+// listener manter a escuta aberta por voice_followup_ms, de modo que a pessoa
+// só repita a fala, sem chamar a palavra de chamada de novo.
+func handleVoiceMiss(ctx context.Context, s voiceSettings, reason error, dur time.Duration) bool {
+	// Ruído/TV que disparou a chamada por engano não deve fazer o EVA falar
+	// sozinho: sem chamada de verdade, só registra.
+	if s.WakeWord != "" && !listener.WakeTriggered(ctx) {
+		log.Printf("[VOICE] fala ignorada (sem chamada): %v", reason)
+		return false
+	}
+	log.Printf("[VOICE] não entendi a fala (%.1fs): %v", dur.Seconds(), reason)
+
+	followUp := s.FollowUpMS > 0
+	msg := voiceMissMessage(reason, followUp)
+	appendVoiceNotice(msg)
+	// Bipe grave duplo = deu errado (o bipe agudo confirma a chamada).
+	playEarcon(s, earconWAV(330, 140, 0.3))
+	playEarcon(s, earconWAV(262, 180, 0.3))
+	speakVoice(msg, s)
+	return followUp
+}
+
+// voiceMissMessage escolhe a frase dita e escrita quando o STT não entendeu.
+// Fala não reconhecida pede repetição; falha de rede/serviço pede nova
+// tentativa. Com follow-up ativo, deixa claro que não precisa chamar de novo.
+func voiceMissMessage(reason error, followUp bool) string {
+	if errors.Is(reason, stt.ErrNoSpeech) {
+		if followUp {
+			return "Não entendi. Pode repetir, por favor?"
+		}
+		return "Não entendi o que você disse."
+	}
+	if followUp {
+		return "Tive um problema para ouvir. Pode repetir, por favor?"
+	}
+	return "Tive um problema para ouvir você. Tente de novo."
+}
+
+var voiceNoticeMu sync.Mutex
+
+// appendVoiceNotice escreve um aviso na conversa "voz" no mesmo formato do
+// evanotice.py dos wrappers Python, no máximo um a cada 60 s (marca em
+// ~/.eva/voice_notice_at, compartilhada com o evanotice).
+func appendVoiceNotice(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	voiceNoticeMu.Lock()
+	defer voiceNoticeMu.Unlock()
+	home, _ := os.UserHomeDir()
+	stamp := filepath.Join(home, ".eva", "voice_notice_at")
+	if info, err := os.Stat(stamp); err == nil && time.Since(info.ModTime()) < time.Minute {
+		return
+	}
+	path := voiceConversationPath()
+	os.MkdirAll(filepath.Dir(path), 0755)
+	var msgs []agent.Message
+	if data, err := os.ReadFile(path); err == nil {
+		json.Unmarshal(data, &msgs)
+	}
+	msgs = append(msgs, agent.Message{Role: "assistant", Content: "⚠️ " + text})
+	if data, err := json.Marshal(msgs); err == nil {
+		os.WriteFile(path, data, 0644)
+	}
+	os.WriteFile(stamp, nil, 0644)
 }
 
 // runVoiceAgent espelha o telegramAgentFn: cria/reaproveita o agente da

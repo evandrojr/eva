@@ -3,6 +3,7 @@ package stt
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -95,4 +96,25 @@ func validateAudio(audioData Audio) error {
 		return fmt.Errorf("sample_rate inválido")
 	}
 	return nil
+}
+
+// noSpeechStderr reconhece a sinalização de "fala não reconhecida" dos wrappers
+// de STT (ex.: voxtype escrevendo "fala não reconhecida" no stderr e saindo 1).
+func noSpeechStderr(stderr string) bool {
+	lower := strings.ToLower(strings.TrimSpace(stderr))
+	for _, marker := range []string{"fala não reconhecida", "fala nao reconhecida", "unknownvalue", "no speech"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// silentExit1 informa se o comando terminou com código 1 sem nada no stderr —
+// o que o wrapper antigo do voxtype fazia quando o Google não reconhecia a
+// fala (UnknownValueError caía em `return 1` sem mensagem). Mantido para que
+// o EVA saiba explicar o silêncio mesmo com o wrapper desatualizado.
+func silentExit1(err error, stderr string) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.TrimSpace(stderr) == ""
 }

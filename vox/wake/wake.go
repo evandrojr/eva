@@ -37,7 +37,12 @@ type Detector interface {
 
 // Config descreve como executar o detector de chamada.
 type Config struct {
-	Word             string
+	Word string
+	// Words lista nomes alternativos aceitos além de Word (ex.: modelos
+	// extras registrados em ~/.eva/wake.json, como um "eva" treinado à mão).
+	// Vazio mantém o comportamento antigo: só Word é aceito, para que o
+	// sidecar compartilhado não dispare a chamada de outra app.
+	Words            []string
 	Command          string
 	Args             []string
 	Env              map[string]string
@@ -46,6 +51,19 @@ type Config struct {
 	NoiseSuppression bool
 	HoldMS           int
 	TrimMS           int
+}
+
+// accepts informa se um evento do sidecar pertence a este detector.
+func (c Config) accepts(word string) bool {
+	if strings.EqualFold(word, c.Word) {
+		return true
+	}
+	for _, w := range c.Words {
+		if strings.EqualFold(word, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // Validate verifica a configuração do detector.
@@ -262,7 +280,7 @@ func (d *CommandDetector) consume(ctx context.Context, stdout io.Reader) {
 		if word == "" {
 			word = d.cfg.Word
 		}
-		if !strings.EqualFold(word, d.cfg.Word) {
+		if !d.cfg.accepts(word) {
 			continue
 		}
 		event := Event{Word: word, Score: msg.Score}

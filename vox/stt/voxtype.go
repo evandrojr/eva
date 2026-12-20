@@ -80,6 +80,9 @@ func (v *Voxtype) Transcribe(ctx context.Context, audioData Audio) (string, erro
 
 	stdout, stderr, err := runCommand(ctx, v.cfg.Binary, args, v.cfg.Env)
 	if err != nil {
+		if noSpeechStderr(stderr) || silentExit1(err, stderr) {
+			return "", fmt.Errorf("voxtype: %w", ErrNoSpeech)
+		}
 		return "", fmt.Errorf("voxtype: %w: %s", err, tail(stderr, 400))
 	}
 	text := transcriptionFromOutput(stdout, []string{
@@ -90,7 +93,10 @@ func (v *Voxtype) Transcribe(ctx context.Context, audioData Audio) (string, erro
 		"ggml_",
 	})
 	if text == "" {
-		return "", fmt.Errorf("voxtype não retornou transcrição: %s", tail(stderr, 400))
+		if noSpeechStderr(stderr) {
+			return "", fmt.Errorf("voxtype: %w", ErrNoSpeech)
+		}
+		return "", fmt.Errorf("voxtype: %w: saída vazia (stderr: %s)", ErrNoSpeech, tail(stderr, 400))
 	}
 	v.logger.Debug("transcrição voxtype", "texto", text)
 	return text, nil

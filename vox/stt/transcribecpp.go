@@ -65,11 +65,14 @@ func (t *TranscribeCpp) Transcribe(ctx context.Context, audioData Audio) (string
 
 	stdout, stderr, err := runCommand(ctx, t.cfg.Binary, args, env)
 	if err != nil {
+		if noSpeechStderr(stderr) || silentExit1(err, stderr) {
+			return "", fmt.Errorf("transcribe-cpp: %w", ErrNoSpeech)
+		}
 		return "", fmt.Errorf("transcribe-cpp: %w (stderr: %s)", err, tail(stderr, 400))
 	}
 	text := strings.TrimSpace(ansiPattern.ReplaceAllString(stdout, ""))
 	if text == "" {
-		return "", fmt.Errorf("transcribe-cpp não retornou transcrição: %s", tail(stderr, 400))
+		return "", fmt.Errorf("transcribe-cpp: %w (stderr: %s)", ErrNoSpeech, tail(stderr, 400))
 	}
 	t.logger.Debug("transcrição transcribe-cpp", "texto", text)
 	return text, nil
