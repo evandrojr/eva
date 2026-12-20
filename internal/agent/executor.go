@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -176,7 +175,7 @@ func (a *Agent) SetMessages(msgs []Message) {
 
 func (a *Agent) SystemPromptBytes() int {
 	pwd, _ := os.Getwd()
-	usr, _ := user.Current()
+	usr := currentUser()
 	shell := os.Getenv("SHELL")
 	if shell == "" {
 		shell = "/bin/bash"
@@ -692,7 +691,7 @@ func (a *Agent) Terminal() error {
 	}
 
 	pwd, _ := os.Getwd()
-	usr, _ := user.Current()
+	usr := currentUser()
 	shell := os.Getenv("SHELL")
 	if shell == "" {
 		shell = "/bin/bash"
@@ -743,7 +742,7 @@ func (a *Agent) Interactive() error {
 	}
 
 	pwd, _ := os.Getwd()
-	usr, _ := user.Current()
+	usr := currentUser()
 	shell := os.Getenv("SHELL")
 	if shell == "" {
 		shell = "/bin/bash"
@@ -878,7 +877,7 @@ func (a *Agent) Execute(task string, goalMode bool) error {
 	if pwd == "" {
 		pwd, _ = os.Getwd()
 	}
-	usr, _ := user.Current()
+	usr := currentUser()
 	shell := os.Getenv("SHELL")
 	if shell == "" {
 		shell = "/bin/bash"

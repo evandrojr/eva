@@ -293,6 +293,16 @@ go test ./internal/...   # roda todos os testes
 go build -o eva .        # compila
 ```
 
+### Build para Termux (Android)
+
+Use `GOOS=android`, não `linux`. Um binário `GOOS=linux` roda no Termux, mas sem `$USER` no ambiente a lookup de usuário falha:
+
+```bash
+CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -o eva-arm64 .
+```
+
+`./serve-arm64.sh` já faz esse build.
+
 ---
 
 ## Licença
