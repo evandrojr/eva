@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/eva/agent/internal/audio"
+	"github.com/evandrojr/vox/audio"
 )
 
 // Player reproduz um WAV e pode interromper a reprodução atual.

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eva/agent/internal/audio"
-	"github.com/eva/agent/internal/stt"
-	"github.com/eva/agent/internal/wake"
+	"github.com/evandrojr/vox/audio"
+	"github.com/evandrojr/vox/stt"
+	"github.com/evandrojr/vox/wake"
 )
 
 type bytesCapture struct {

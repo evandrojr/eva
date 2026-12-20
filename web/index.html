@@ -333,6 +333,7 @@ button { padding: 12px 16px; font-size: 14px; }
                                                 <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-muted);cursor:pointer;">
                                                         <input type="checkbox" id="tts-toggle" checked> 🔊 Eva fala as respostas
                                                 </label>
+                                                <button type="button" id="voice-stop-btn" title="Interrompe a fala do ouvido do servidor (wake word)" style="font-size:12px;padding:4px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-1);color:var(--text-muted);cursor:pointer;">🔇 Parar voz</button>
                                         </div>
                                 </form>
                                 <div class="log-section">
@@ -485,6 +486,7 @@ button { padding: 12px 16px; font-size: 14px; }
                                                 <option value="native">Nativo do navegador (Web Speech API)</option>
                                                 <option value="htgo-tts">Google TTS (htgo-tts, via servidor)</option>
                                                 <option value="supertonic">Supertonic (on-device, via servidor)</option>
+                                                <option value="piper">Piper (voz neural pt-BR local, via servidor)</option>
                                         </select>
                                         <div id="supertonic-config" style="display:none;">
                                                 <input type="text" id="settings-supertonic-voice" class="settings-input" placeholder="Voz (ex: M1, M2, M3, M4, M5, F1-F5)" style="margin-bottom:6px;">
@@ -583,6 +585,7 @@ button { padding: 12px 16px; font-size: 14px; }
                                                 <option value="native">Nativo do navegador (Web Speech API)</option>
                                                 <option value="htgo-tts">Google TTS (htgo-tts, via servidor)</option>
                                                 <option value="supertonic">Supertonic (on-device, via servidor)</option>
+                                                <option value="piper">Piper (voz neural pt-BR local, via servidor)</option>
                                         </select>
                                         <div id="supertonic-config" style="display:none;">
                                                 <input type="text" id="settings-supertonic-voice" class="settings-input" placeholder="Voz (ex: M1, M2, M3, M4, M5, F1-F5)" style="margin-bottom:6px;">
@@ -1112,6 +1115,7 @@ button { padding: 12px 16px; font-size: 14px; }
 
                 function ttsProviderLabel(provider) {
                         if (provider === 'supertonic') return 'Supertonic';
+                        if (provider === 'piper') return 'Piper';
                         if (provider === 'htgo-tts') return 'Google TTS';
                         return 'Nativo';
                 }
@@ -1175,6 +1179,9 @@ button { padding: 12px 16px; font-size: 14px; }
                 
                 document.getElementById('settings-gateway-mode').addEventListener('change', toggleGatewayMode);
                 document.getElementById('settings-tts-provider').addEventListener('change', toggleTTSProvider);
+                document.getElementById('voice-stop-btn').addEventListener('click', () => {
+                        fetch('/api/voice/stop', { method: 'POST' }).catch(e => console.error('[VOICE] stop:', e));
+                });
 
                 document.getElementById('save-settings-btn').addEventListener('click', () => {
                         const cfg = {};

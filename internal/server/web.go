@@ -103,6 +103,7 @@ func watchConfig(cfgPath string) {
 	for {
 		time.Sleep(5 * time.Second)
 		applyLiveConfig(cfgPath, false)
+		spawnVoice() // hot-reload das chaves voice_* (reinicia o ouvido se mudaram)
 	}
 }
 
@@ -925,6 +926,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 	registerTelegramHandlers()
 	tryStartTelegramBot()
 	registerSchedulerHandlers()
+	registerVoiceHandlers()
 	registerFileTransferHandlers()
 	registerCompactHandler()
 	registerTerminalHandlers()

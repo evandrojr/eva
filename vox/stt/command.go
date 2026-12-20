@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/eva/agent/internal/audio"
+	"github.com/evandrojr/vox/audio"
 )
 
 var ansiPattern = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)

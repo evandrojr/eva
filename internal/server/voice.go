@@ -9,7 +9,8 @@ package server
 // opcionais — os padrões abaixo casam com a instalação da Bonequinha):
 //
 //	voice_enabled            bool   (padrão true)
-//	voice_wake_word          string ("alexa")
+//	voice_wake_word          string ("hey_jarvis" — a Bonequinha usa "alexa";
+//	                                palavras diferentes evitam resposta dupla)
 //	voice_wake_python        string (~/.local/share/bonequinha/python/.venv/bin/python)
 //	voice_wake_script        string (~/.local/share/bonequinha/python/wake_sidecar.py)
 //	voice_wake_threshold     float  (0.5)
@@ -40,24 +41,30 @@ package server
 //	voice_piper_pause        float  (0.5 s de silêncio entre frases)
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"log/slog"
+	"math"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/eva/agent/internal/agent"
-	"github.com/eva/agent/internal/audio"
-	"github.com/eva/agent/internal/audioout"
-	"github.com/eva/agent/internal/listener"
-	"github.com/eva/agent/internal/stt"
-	"github.com/eva/agent/internal/wake"
+	"github.com/evandrojr/vox/audio"
+	"github.com/evandrojr/vox/audioout"
+	"github.com/evandrojr/vox/listener"
+	"github.com/evandrojr/vox/stt"
+	"github.com/evandrojr/vox/wake"
 )
 
 // voiceSessionID é a sessão do agente compartilhada pelo ouvido. A mesma
@@ -107,8 +114,11 @@ func defaultVoiceSettings() voiceSettings {
 	home, _ := os.UserHomeDir()
 	bonequinha := filepath.Join(home, ".local", "share", "bonequinha", "python")
 	return voiceSettings{
-		Enabled:          true,
-		WakeWord:         "alexa",
+		Enabled: true,
+		// "hey_jarvis" é um dos modelos pré-treinados do openWakeWord.
+		// A Bonequinha usa "alexa" — palavras diferentes evitam que as
+		// duas apps respondam à mesma chamada quando rodam juntas.
+		WakeWord:         "hey_jarvis",
 		WakePython:       filepath.Join(bonequinha, ".venv", "bin", "python"),
 		WakeScript:       filepath.Join(bonequinha, "wake_sidecar.py"),
 		WakeThreshold:    0.5,
@@ -261,29 +271,72 @@ func (s voiceSettings) check() string {
 }
 
 var (
-	voiceMu         sync.Mutex // serializa as falas transcritas (agente + TTS)
-	voicePlayer     *audioout.CommandPlayer
-	voicePlayerOnce sync.Once
+	voiceMu sync.Mutex // serializa as falas transcritas (agente + TTS)
+
+	// Geração do pipeline: spawnVoice compara a configuração atual com a
+	// em vigor e reinicia o ouvido quando algo muda (hot-reload do
+	// watchConfig) ou quando voice_enabled desliga.
+	voiceRunMu  sync.Mutex
+	voiceCur    *voiceSettings
+	voiceCancel context.CancelFunc
+
+	voicePlayerMu sync.Mutex
+	voicePlayer   *audioout.CommandPlayer
 )
 
 // startVoice liga o ouvido do EVA. Chamado em goroutine pelo servidor web;
 // se algo essencial faltar, apenas loga e devolve (o servidor segue).
 func startVoice() {
+	spawnVoice()
+}
+
+// spawnVoice (re)configura o ouvido: compara as settings carregadas com as
+// da geração corrente e, se mudaram, cancela o pipeline antigo e sobe um
+// novo. Barato o suficiente para rodar a cada ciclo do watchConfig.
+func spawnVoice() {
 	settings := loadVoiceSettings()
+
+	voiceRunMu.Lock()
+	defer voiceRunMu.Unlock()
+	if voiceCur != nil && reflect.DeepEqual(*voiceCur, settings) {
+		return
+	}
+	if voiceCancel != nil {
+		log.Printf("[VOICE] configuração mudou; reiniciando o ouvido")
+		voiceCancel()
+	}
+	voiceCur = &settings
+
+	// Player segue as settings vigentes; recria lazily no próximo uso.
+	voicePlayerMu.Lock()
+	voicePlayer = nil
+	voicePlayerMu.Unlock()
+
 	if !settings.Enabled {
+		voiceCancel = nil
 		log.Printf("[VOICE] desabilitado (voice_enabled=false)")
 		return
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	voiceCancel = cancel
+	go voiceLoop(ctx, settings)
+}
+
+// voiceLoop mantém o pipeline no ar com backoff (2s → 30s) até o contexto
+// ser cancelado (troca de configuração ou fim do servidor).
+func voiceLoop(ctx context.Context, settings voiceSettings) {
 	if problem := settings.check(); problem != "" {
 		log.Printf("[VOICE] ouvido desligado: %s", problem)
 		return
 	}
-
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	backoff := 2 * time.Second
-	for {
+	for ctx.Err() == nil {
 		started := time.Now()
-		err := runVoicePipeline(context.Background(), settings, logger)
+		err := runVoicePipeline(ctx, settings, logger)
+		if ctx.Err() != nil {
+			return
+		}
 		if err != nil {
 			log.Printf("[VOICE] pipeline terminou: %v", err)
 		}
@@ -291,7 +344,11 @@ func startVoice() {
 			backoff = 2 * time.Second // rodou bem; reinicia sem castigo
 		}
 		log.Printf("[VOICE] reiniciando em %s", backoff)
-		time.Sleep(backoff)
+		select {
+		case <-time.After(backoff):
+		case <-ctx.Done():
+			return
+		}
 		if backoff < 30*time.Second {
 			backoff *= 2
 			if backoff > 30*time.Second {
@@ -299,6 +356,47 @@ func startVoice() {
 			}
 		}
 	}
+}
+
+// currentVoicePlayer devolve o player global, criando-o lazily com as
+// settings dadas.
+func currentVoicePlayer(s voiceSettings) *audioout.CommandPlayer {
+	voicePlayerMu.Lock()
+	defer voicePlayerMu.Unlock()
+	if voicePlayer != nil {
+		return voicePlayer
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	p, err := audioout.NewCommandPlayer(audioout.CommandPlayerConfig{
+		Binary: s.PlayBinary,
+		Args:   s.PlayArgs,
+		Volume: s.Volume,
+	}, logger)
+	if err != nil {
+		log.Printf("[VOICE] player indisponível: %v", err)
+		return nil
+	}
+	voicePlayer = p
+	return voicePlayer
+}
+
+// stopVoicePlayback interrompe a fala em andamento (endpoint /api/voice/stop).
+func stopVoicePlayback() {
+	voicePlayerMu.Lock()
+	p := voicePlayer
+	voicePlayerMu.Unlock()
+	if p != nil {
+		p.Stop()
+	}
+}
+
+// registerVoiceHandlers registra os endpoints HTTP do ouvido.
+func registerVoiceHandlers() {
+	http.HandleFunc("/api/voice/stop", func(w http.ResponseWriter, r *http.Request) {
+		stopVoicePlayback()
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	})
 }
 
 // runVoicePipeline monta capture + VAD + wake + STT e escuta até o contexto
@@ -354,6 +452,10 @@ func runVoicePipeline(ctx context.Context, s voiceSettings, logger *slog.Logger)
 		Wake:    wakeDetector,
 		OnWake: func(word string, score float64) {
 			log.Printf("[VOICE] chamada detectada: %s (score %.2f)", word, score)
+			// Bipe curto de confirmação ("te ouvi") — sem GUI, o ouvido
+			// precisa dar feedback sonoro. Em goroutine para não atrasar
+			// a captura da fala seguinte.
+			go playEarcon(s, earconWAV(880, 120, 0.35))
 		},
 		WakeTrim:    time.Duration(s.WakeTrimMS) * time.Millisecond,
 		WakeTimeout: 5 * time.Second,
@@ -397,9 +499,11 @@ func voiceMessage(text, wakeWord string, wakeTriggered bool) string {
 		return text
 	}
 	// Fala sem chamada: ignora, a menos que comece com a palavra de chamada
-	// (caso em que o STT a transcreveu junto — remove o prefixo).
+	// (caso em que o STT a transcreveu junto — remove o prefixo). O nome do
+	// modelo pode usar underscore ("hey_jarvis") enquanto o STT transcreve
+	// com espaço ("hey jarvis").
 	lower := strings.ToLower(text)
-	wakeLower := strings.ToLower(strings.TrimSpace(wakeWord))
+	wakeLower := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(wakeWord, "_", " ")))
 	if idx := strings.Index(lower, wakeLower); idx >= 0 && idx <= 1 {
 		rest := text[idx+len(wakeLower):]
 		return strings.TrimSpace(strings.TrimLeft(rest, ",.:;!?-–— "))
@@ -422,7 +526,7 @@ func handleVoiceUtterance(ctx context.Context, text string) error {
 
 	reply := runVoiceAgent(msg)
 	appendVoiceConversation(msg, reply)
-	speakVoice(reply, settings)
+	speakVoice(speakable(reply, 3), settings)
 	return nil
 }
 
@@ -537,25 +641,128 @@ func speakVoice(text string, s voiceSettings) {
 		return
 	}
 
-	voicePlayerOnce.Do(func() {
-		logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-		p, perr := audioout.NewCommandPlayer(audioout.CommandPlayerConfig{
-			Binary: s.PlayBinary,
-			Args:   s.PlayArgs,
-			Volume: s.Volume,
-		}, logger)
-		if perr != nil {
-			log.Printf("[VOICE] player indisponível: %v", perr)
-			return
-		}
-		voicePlayer = p
-	})
-	if voicePlayer == nil {
+	p := currentVoicePlayer(s)
+	if p == nil {
 		return
 	}
+	// Tom suave anunciando que a resposta vai ser falada (earcon).
+	playEarcon(s, earconWAV(660, 90, 0.3))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if err := voicePlayer.Play(ctx, data); err != nil {
+	if err := p.Play(ctx, data); err != nil {
 		log.Printf("[VOICE] reprodução falhou: %v", err)
 	}
+}
+
+// ── Earcons (feedback sonoro sem GUI) ─────────────────────────────────────
+
+// earconWAV gera um WAV senoidal curto com fade-in/out (sem clique).
+func earconWAV(freqHz float64, ms int, amplitude float64) []byte {
+	const rate = 16000
+	n := rate * ms / 1000
+	fade := rate / 100 // 10 ms
+	if fade > n/2 {
+		fade = n / 2
+	}
+	samples := make([]int16, n)
+	for i := range samples {
+		env := 1.0
+		if i < fade {
+			env = float64(i) / float64(fade)
+		} else if i > n-fade {
+			env = float64(n-i) / float64(fade)
+		}
+		samples[i] = int16(amplitude * env * 32767 * math.Sin(2*math.Pi*freqHz*float64(i)/rate))
+	}
+	var buf bytes.Buffer
+	if err := audio.WriteWAV(&buf, samples, rate, 1); err != nil {
+		return nil
+	}
+	return buf.Bytes()
+}
+
+// playEarcon reproduz um aviso sonoro curto sem bloquear o chamador por
+// muito tempo (o bipe de chamada roda em goroutine).
+func playEarcon(s voiceSettings, wav []byte) {
+	if len(wav) == 0 {
+		return
+	}
+	p := currentVoicePlayer(s)
+	if p == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p.Play(ctx, wav)
+}
+
+// ── Texto falável ──────────────────────────────────────────────────────────
+
+var (
+	reCodeBlock = regexp.MustCompile("(?s)```.*?```|`[^`\n]*`")
+	reMarkdown  = regexp.MustCompile(`(?m)^\s{0,3}(#{1,6}\s*|\s*[-*+]\s+|\s*\d+[.)]\s+|>\s?|\|)|[*_~]{1,3}`)
+	reLink      = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	reImage     = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)`)
+	reEmoji     = regexp.MustCompile(`[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B00}-\x{2BFF}\x{FE00}-\x{FE0F}\x{2190}-\x{21FF}]`)
+	reSpace     = regexp.MustCompile(`\s+`)
+)
+
+// splitSentences divide o texto em frases após ". ! ? …" seguidos de
+// espaço. Heurística simples e sem dependências (Go regexp não tem
+// lookbehind); abreviações pontuais são aceitáveis aqui.
+func splitSentences(text string) []string {
+	var out []string
+	var cur strings.Builder
+	runes := []rune(text)
+	for i, r := range runes {
+		cur.WriteRune(r)
+		if (r == '.' || r == '!' || r == '?' || r == '…') && i+1 < len(runes) &&
+			(runes[i+1] == ' ' || runes[i+1] == '\n' || runes[i+1] == '\t') {
+			if s := strings.TrimSpace(cur.String()); s != "" {
+				out = append(out, s)
+			}
+			cur.Reset()
+		}
+	}
+	if s := strings.TrimSpace(cur.String()); s != "" {
+		out = append(out, s)
+	}
+	return out
+}
+
+// speakable converte a resposta do agente (markdown, emojis, trechos de
+// código) em texto agradável para o TTS e limita a fala a maxSentences
+// frases — respostas longas demais para ouvir são resumidas e a versão
+// completa fica na interface web.
+func speakable(text string, maxSentences int) string {
+	text = reImage.ReplaceAllString(text, "")
+	text = reCodeBlock.ReplaceAllString(text, "")
+	text = reLink.ReplaceAllString(text, "$1")
+	text = reMarkdown.ReplaceAllString(text, "")
+	text = reEmoji.ReplaceAllString(text, "")
+	text = strings.TrimSpace(reSpace.ReplaceAllString(text, " "))
+	if text == "" {
+		return ""
+	}
+	if maxSentences <= 0 {
+		maxSentences = 3
+	}
+	sentences := splitSentences(text)
+	if len(sentences) <= maxSentences {
+		return text
+	}
+	spoken := strings.Join(sentences[:maxSentences], " ")
+	if utf8.RuneCountInString(spoken) > 400 {
+		spoken = string([]rune(spoken)[:400])
+		// Não corta no meio de palavra.
+		if i := strings.LastIndexAny(spoken, " ,;."); i > 200 {
+			spoken = spoken[:i]
+		}
+	}
+	suffix := ". A resposta completa está na interface web."
+	if strings.HasSuffix(spoken, ".") || strings.HasSuffix(spoken, "!") ||
+		strings.HasSuffix(spoken, "?") || strings.HasSuffix(spoken, "…") {
+		suffix = " A resposta completa está na interface web."
+	}
+	return strings.TrimSpace(spoken) + suffix
 }

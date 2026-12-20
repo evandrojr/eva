@@ -175,11 +175,20 @@ Quando o servidor sobe, o EVA liga o **ouvido** (portado da Bonequinha):
 wake word → detecção de fala (VAD) → transcrição local (STT) → agente →
 resposta falada (TTS local). Tudo offline, sem depender do browser.
 
-- Diga **"alexa"** e em seguida o pedido (ex.: "alexa, que horas são?")
+- Diga **"hey jarvis"** e em seguida o pedido (ex.: "hey jarvis, que horas
+  são?"). A Bonequinha continua com "alexa" — palavras diferentes evitam
+  que as duas respondam à mesma chamada
+- Um **bipe curto** confirma a chamada; um tom suave anuncia a resposta
 - A resposta sai pela caixa de som com voz pt-BR (Piper, sidecar da
-  instalação da Bonequinha; fallback: supertonic)
+  instalação da Bonequinha; fallback: supertonic), já **sanitizada para
+  fala** (sem markdown/emojis/código) e limitada a 3 frases — a versão
+  completa fica na Web UI
+- **🔇 Parar voz** na Web UI (ou `POST /api/voice/stop`) interrompe a
+  fala no meio
 - A conversa fica em `~/.eva/conversations/voz.json`, visível na Web UI,
   e compartilha a sessão `voz` do agente
+- Mudou algo em `voice_*` no config? O ouvido **reinicia sozinho** em até
+  5 s (hot-reload), sem restart do servidor
 
 Dependências (verificadas na subida; se faltarem, o servidor segue sem o
 ouvido e registra o motivo no log):
@@ -191,14 +200,23 @@ ouvido e registra o motivo no log):
 | STT | `/usr/lib/voxtype/voxtype-onnx-avx2` + modelo parakeet-tdt-0.6b-v3-int8 |
 | TTS | Piper (`~/.local/share/bonequinha/python/tts_sidecar.py`) |
 
+Os pacotes de voz (`audio`, `audioout`, `wake`, `stt`, `listener`) vivem
+em `vox/` — módulo Go compartilhado com a Bonequinha
+(`github.com/evandrojr/vox`), para que correções valham para as duas.
+
 Configuração em `~/.eva/config.json` (chaves `voice_*`, todas opcionais):
 `voice_enabled` (padrão `true` — use `false` para desligar o ouvido),
-`voice_wake_word`, `voice_stt_binary`, `voice_stt_model`,
-`voice_capture_binary`, `voice_play_binary`, `voice_volume`,
-`voice_piper_voice` (`dii` ou `cadu`), `voice_piper_speed` (padrão 0.85)
-e `voice_piper_pause` (0.5 s) etc. — a lista completa está em
-`internal/server/voice.go`. A voz é a mesma da Bonequinha: Dii, fala
-lenta e pausada.
+`voice_wake_word` (padrão `hey_jarvis`; modelos disponíveis: alexa,
+hey_jarvis, hey_mycroft, timer, weather), `voice_stt_binary`,
+`voice_stt_model`, `voice_capture_binary`, `voice_play_binary`,
+`voice_volume`, `voice_piper_voice` (`dii` ou `cadu`),
+`voice_piper_speed` (padrão 0.85) e `voice_piper_pause` (0.5 s) etc. — a
+lista completa está em `internal/server/voice.go`. A voz é a mesma da
+Bonequinha: Dii, fala lenta e pausada.
+
+Dica de teste sem microfone: o VAD calibrado espera voz real (RMS ≥ ~0.12);
+áudio reproduzido por caixa de som costuma chegar fraco demais (~0.05) e
+não dispara a chamada — fale perto do microfone.
 
 ---
 
