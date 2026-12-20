@@ -117,7 +117,13 @@ type Config struct {
 	OnTelegramMsg func(msg string) error
 	// OnlyGoalOnAiGatiator restricts /goal command to local gateway.
 	OnlyGoalOnAiGatiator bool
+	// PlainTextOutput tells the model its answer goes to a channel that shows
+	// plain text only (Telegram): no HTML, no Markdown.
+	PlainTextOutput bool
 }
+
+// plainTextNotice is appended to the system prompt when PlainTextOutput is set.
+const plainTextNotice = "\n\nIMPORTANT: your reply will be shown in Telegram as plain text. Answer in plain text only: no HTML tags or entities, no Markdown (no **bold**, no `code`, no # headings, no [text](url) links). Write URLs in full. Use simple lines and hyphens for lists."
 
 type Message struct {
 	Role               string      `json:"role"`
@@ -820,6 +826,9 @@ func (a *Agent) Interactive() error {
 }
 
 func (a *Agent) runAgentLoop(systemPrompt string, autoConfirm bool, goalMode bool) error {
+	if a.cfg.PlainTextOutput {
+		systemPrompt += plainTextNotice
+	}
 	maxIterations := 20
 	if goalMode {
 		maxIterations = 100 // Higher limit for long-term goals

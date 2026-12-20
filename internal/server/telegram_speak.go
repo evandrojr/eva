@@ -2,7 +2,6 @@ package server
 
 import (
 	"fmt"
-	"html"
 	"log"
 	"strings"
 	"unicode/utf8"
@@ -16,7 +15,7 @@ const maxSpeakRunes = 1000
 func telegramSpeakFn(text string) string {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return "Use: /fale &lt;texto&gt;"
+		return "Use: /fale seu texto"
 	}
 	if utf8.RuneCountInString(text) > maxSpeakRunes {
 		return fmt.Sprintf("Texto longo demais (máx. %d caracteres).", maxSpeakRunes)
@@ -27,5 +26,5 @@ func telegramSpeakFn(text string) string {
 		log.Printf("[TELEGRAM] /fale: %s", text)
 		speakVoice(text, loadVoiceSettings())
 	}()
-	return "🔊 Falando: " + html.EscapeString(text)
+	return "🔊 Falando: " + text
 }
