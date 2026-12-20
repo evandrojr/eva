@@ -23,6 +23,7 @@ const (
 	TTSNative     TTSProvider = "native"
 	TTSSupertonic TTSProvider = "supertonic"
 	TTSHTGo       TTSProvider = "htgo-tts"
+	TTSPiper      TTSProvider = "piper"
 )
 
 type TTSRequest struct {
@@ -40,6 +41,9 @@ func Synthesize(req TTSRequest) ([]byte, string, error) {
 	case TTSHTGo:
 		data, err := SynthesizeGoogleTTS(req)
 		return data, "audio/mpeg", err
+	case TTSPiper:
+		data, err := SynthesizePiper(req)
+		return data, "audio/wav", err
 	default:
 		return nil, "", fmt.Errorf("unknown TTS provider: %s", req.Provider)
 	}
@@ -222,4 +226,106 @@ func SynthesizeGoogleTTS(req TTSRequest) ([]byte, error) {
 	}
 
 	return buf.Bytes(), nil
+}
+
+// ── Piper (voz neural pt-BR local, sidecar portado da Bonequinha) ──────────
+
+// Caminhos do sidecar Piper. Os padrões apontam para a instalação da
+// Bonequinha (~/.local/share/bonequinha/python); startVoice pode
+// sobrescrevê-los via chaves voice_piper_* do ~/.eva/config.json.
+var (
+	piperMu     sync.Mutex
+	PiperPython string
+	PiperScript string
+	PiperModels string
+	PiperSpeed  = 0.9
+	PiperPause  = 0.4
+)
+
+// findPiper resolve os caminhos padrão do sidecar (python, script, modelos).
+// Devolve strings vazias quando a instalação da Bonequinha não existe.
+func findPiper() (python, script, models string) {
+	python, script, models = PiperPython, PiperScript, PiperModels
+	if python != "" && script != "" && models != "" {
+		return
+	}
+	home, _ := os.UserHomeDir()
+	base := filepath.Join(home, ".local", "share", "bonequinha", "python")
+	if python == "" {
+		python = filepath.Join(base, ".venv", "bin", "python")
+	}
+	if script == "" {
+		script = filepath.Join(base, "tts_sidecar.py")
+	}
+	if models == "" {
+		models = filepath.Join(base, "models")
+	}
+	if _, err := os.Stat(script); err != nil {
+		return "", "", ""
+	}
+	return python, script, models
+}
+
+// piperModelPath escolhe o modelo .onnx pela voz pedida ("cadu" masculina,
+// padrão "dii" feminina) dentro do diretório de modelos.
+func piperModelPath(modelsDir, voice string) (string, error) {
+	name := "pt_BR-dii.onnx"
+	if strings.Contains(strings.ToLower(voice), "cadu") {
+		name = "pt_BR-cadu-medium.onnx"
+	}
+	path := filepath.Join(modelsDir, name)
+	if _, err := os.Stat(path); err != nil {
+		return "", fmt.Errorf("modelo Piper não encontrado: %s", path)
+	}
+	return path, nil
+}
+
+// SynthesizePiper gera um WAV pt-BR offline chamando o sidecar da Bonequinha.
+func SynthesizePiper(req TTSRequest) ([]byte, error) {
+	if strings.TrimSpace(req.Text) == "" {
+		return nil, fmt.Errorf("text is empty")
+	}
+	python, script, models := findPiper()
+	if script == "" {
+		return nil, fmt.Errorf("piper sidecar não encontrado (instale a Bonequinha ou configure voice_piper_*)")
+	}
+	model, err := piperModelPath(models, req.Voice)
+	if err != nil {
+		return nil, err
+	}
+
+	piperMu.Lock()
+	defer piperMu.Unlock()
+
+	tmpDir, err := os.MkdirTemp("", "eva-piper-*")
+	if err != nil {
+		return nil, fmt.Errorf("create temp dir: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+	outPath := filepath.Join(tmpDir, "output.wav")
+
+	speed, pause := PiperSpeed, PiperPause
+	if speed <= 0 {
+		speed = 1
+	}
+	if pause < 0 {
+		pause = 0
+	}
+	cmd := exec.Command(python, script,
+		"--model", model,
+		"--output", outPath,
+		"--speed", fmt.Sprintf("%.2f", speed),
+		"--pause", fmt.Sprintf("%.2f", pause),
+		"--", req.Text)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("piper sidecar: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		return nil, fmt.Errorf("read piper output: %w", err)
+	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("piper gerou áudio vazio")
+	}
+	return data, nil
 }

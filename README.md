@@ -17,7 +17,7 @@ EVA executa tarefas complexas no terminal, gera código, lê e escreve arquivos,
 | 🔒 Permissões | Controle granular: internet, leitura, escrita, deleção, exec, root |
 | 🔍 Web Search | Integração com Firecrawl |
 | 📱 Telegram | Bot com polling longo, usuários permitidos, token mascarado |
-| 🎙 Voz | Reconhecimento (STT) e síntese (TTS) em pt-BR no browser |
+| 🎙 Voz | Ouvido sempre ativo: wake word + STT local → agente → resposta falada; TTS no browser |
 
 ---
 
@@ -166,6 +166,37 @@ Comandos disponíveis no Telegram:
 /status    — status do bot
 ```
 Qualquer outro texto é enviado ao agente.
+
+---
+
+## Voz (mãos livres)
+
+Quando o servidor sobe, o EVA liga o **ouvido** (portado da Bonequinha):
+wake word → detecção de fala (VAD) → transcrição local (STT) → agente →
+resposta falada (TTS local). Tudo offline, sem depender do browser.
+
+- Diga **"alexa"** e em seguida o pedido (ex.: "alexa, que horas são?")
+- A resposta sai pela caixa de som com voz pt-BR (Piper, sidecar da
+  instalação da Bonequinha; fallback: supertonic)
+- A conversa fica em `~/.eva/conversations/voz.json`, visível na Web UI,
+  e compartilha a sessão `voz` do agente
+
+Dependências (verificadas na subida; se faltarem, o servidor segue sem o
+ouvido e registra o motivo no log):
+
+| Componente | Padrão |
+|------------|--------|
+| Captura/reprodução | `pw-record` / `pw-play` (PipeWire) |
+| Wake word | openWakeWord via `~/.local/share/bonequinha/python/wake_sidecar.py` |
+| STT | `/usr/lib/voxtype/voxtype-onnx-avx2` + modelo parakeet-tdt-0.6b-v3-int8 |
+| TTS | Piper (`~/.local/share/bonequinha/python/tts_sidecar.py`) |
+
+Configuração em `~/.eva/config.json` (chaves `voice_*`, todas opcionais):
+`voice_enabled` (padrão `true` — use `false` para desligar o ouvido),
+`voice_wake_word`, `voice_stt_binary`, `voice_stt_model`,
+`voice_capture_binary`, `voice_play_binary`, `voice_volume`,
+`voice_piper_voice` (`dii` ou `cadu`) etc. — a lista completa está em
+`internal/server/voice.go`.
 
 ---
 

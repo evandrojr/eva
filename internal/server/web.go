@@ -939,6 +939,10 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 	}
 	globalScheduler.Start()
 
+	// Ouvido do EVA: wake word + VAD + STT → agente → resposta falada.
+	// Ligado por padrão; desative com "voice_enabled": false no config.json.
+	go startVoice()
+
 	http.HandleFunc("/files/", func(w http.ResponseWriter, r *http.Request) {
 		home, _ := os.UserHomeDir()
 		allowedDirs := []string{home, "."}
