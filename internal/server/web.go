@@ -978,6 +978,10 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 	// Ligado por padrão; desative com "voice_enabled": false no config.json.
 	go startVoice()
 
+	// Pedido de ajuda ao filho pelo Matrix (config em ~/.eva/matrix.json).
+	registerHelpHandlers()
+	go startHelp()
+
 	http.HandleFunc("/files/", func(w http.ResponseWriter, r *http.Request) {
 		home, _ := os.UserHomeDir()
 		allowedDirs := []string{home, "."}
