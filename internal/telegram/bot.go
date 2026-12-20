@@ -7,13 +7,27 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 const apiBase = "https://api.telegram.org/bot"
+
+// ipv4Client força IPv4: em algumas redes móveis o IPv6 para api.telegram.org
+// é resetado ("connection reset by peer").
+var ipv4Client = &http.Client{Transport: &http.Transport{
+	Proxy: http.ProxyFromEnvironment,
+	DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp4", addr)
+	},
+	TLSHandshakeTimeout: 15 * time.Second,
+	IdleConnTimeout:     90 * time.Second,
+}}
 
 var ansiRe = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
 
@@ -213,7 +227,7 @@ func (b *Bot) apiCall(method string, params map[string]any) (map[string]any, err
 	}
 	req, _ := http.NewRequest("POST", url, body)
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{}
+	client := ipv4Client
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

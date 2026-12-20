@@ -194,3 +194,16 @@ func TestRunDescartaCaudaDaChamada(t *testing.T) {
 		t.Fatalf("fired=%v calls=%d, esperava true/1", wakeDetector.fired, transcriber.calls)
 	}
 }
+
+func TestIsNonSpeech(t *testing.T) {
+	for _, s := range []string{"", "[MÚSICA DE FUNDO]", "(música)", "[BLANK_AUDIO]", "*aplausos*"} {
+		if !isNonSpeech(s) {
+			t.Errorf("%q deveria ser ruído", s)
+		}
+	}
+	for _, s := range []string{"que dia é hoje", "abra [isso] agora", "(a) e (b)"} {
+		if isNonSpeech(s) {
+			t.Errorf("%q não deveria ser ruído", s)
+		}
+	}
+}

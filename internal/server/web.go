@@ -925,7 +925,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 
 	registerWorkspaceHandlers()
 	registerTelegramHandlers()
-	tryStartTelegramBot()
+	go startTelegramBotWithRetry()
 	registerSchedulerHandlers()
 	registerVoiceHandlers()
 	registerFileTransferHandlers()
@@ -1910,19 +1910,35 @@ func telegramAgentFn() func(chatID int64, sessionID string, text string, goalMod
 	}
 }
 
+// startTelegramBotWithRetry tenta subir o bot até conseguir: a rede pode
+// ainda não estar pronta na partida (ex.: celular, DNS com timeout).
+func startTelegramBotWithRetry() {
+	if loadTelegramConfig().Token == "" {
+		return
+	}
+	for i := 0; i < 20; i++ {
+		if tryStartTelegramBot() {
+			return
+		}
+		time.Sleep(time.Duration(10+5*min(i, 6)) * time.Second)
+	}
+}
+
 // tryStartTelegramBot auto-starts the Telegram bot if configured.
-func tryStartTelegramBot() {
+func tryStartTelegramBot() bool {
 	cfg := loadTelegramConfig()
 	if cfg.Token == "" {
-		return
+		return true
 	}
 	agentFn := telegramAgentFn()
 	handler := telegram.NewCommandHandler(nil, cfg.AllowedUsers, agentFn, nil)
+	handler.SetSpeakFn(telegramSpeakFn)
+	handler.SetVolumeFn(volumeCommand)
 	bot := telegram.New(cfg.Token, handler.Handle)
 	uname, err := bot.TestConnection()
 	if err != nil {
-		log.Printf("[TELEGRAM] Auto-start failed: %v", err)
-		return
+		log.Printf("[TELEGRAM] Auto-start failed: %s", strings.ReplaceAll(err.Error(), cfg.Token, "<token>"))
+		return false
 	}
 	if tgBot != nil && tgBot.IsRunning() {
 		tgBot.Stop()
@@ -1930,6 +1946,7 @@ func tryStartTelegramBot() {
 	tgBot = bot
 	bot.Start()
 	log.Printf("[TELEGRAM] Bot @%s started automatically", uname)
+	return true
 }
 
 type telegramConfig struct {
@@ -2024,7 +2041,9 @@ func registerTelegramHandlers() {
 
 		agentFn := telegramAgentFn()
 		handler := telegram.NewCommandHandler(nil, cfg.AllowedUsers, agentFn, nil)
-		bot := telegram.New(cfg.Token, handler.Handle)
+		handler.SetSpeakFn(telegramSpeakFn)
+	handler.SetVolumeFn(volumeCommand)
+	bot := telegram.New(cfg.Token, handler.Handle)
 
 		uname, err := bot.TestConnection()
 		if err != nil {

@@ -236,6 +236,22 @@ func (l *Listener) drainWakeEvents() {
 	}
 }
 
+// isNonSpeech detecta marcações do whisper para sons sem fala, como
+// "[MÚSICA DE FUNDO]", "(música)", "[BLANK_AUDIO]" ou "*aplausos*".
+func isNonSpeech(text string) bool {
+	if text == "" {
+		return true
+	}
+	pairs := [][2]string{{"[", "]"}, {"(", ")"}, {"*", "*"}, {"♪", "♪"}}
+	for _, p := range pairs {
+		if len(text) > 2 && strings.HasPrefix(text, p[0]) && strings.HasSuffix(text, p[1]) &&
+			!strings.ContainsAny(text[len(p[0]):len(text)-len(p[1])], p[0]+p[1]) {
+			return true
+		}
+	}
+	return false
+}
+
 func (l *Listener) handle(ctx context.Context, utterance audio.Utterance) (bool, error) {
 	text, err := l.STT.Transcribe(ctx, stt.Audio{PCM: utterance.PCM, SampleRate: utterance.Format.SampleRate})
 	if err != nil {
@@ -244,7 +260,11 @@ func (l *Listener) handle(ctx context.Context, utterance audio.Utterance) (bool,
 		return false, nil
 	}
 	text = strings.TrimSpace(text)
-	if text == "" {
+	if isNonSpeech(text) {
+		if text != "" {
+			l.Logger.Info("transcrição ignorada (ruído)", "texto", text)
+			return false, nil
+		}
 		l.Logger.Info("transcrição vazia", "duração", utterance.Duration.Round(time.Millisecond))
 		return false, nil
 	}
