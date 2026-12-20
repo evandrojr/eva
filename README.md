@@ -231,6 +231,11 @@ não dispara a chamada — fale perto do microfone.
 
 ---
 
+## Alexa (conversa por voz)
+
+O EVA expõe `POST /api/alexa/chat` (token Bearer em `EVA_ALEXA_TOKEN`) para uma skill da Alexa em pt-BR.
+Guia completo, código da skill e limitações em [`alexa/README.md`](alexa/README.md).
+
 ## Permissões do Agente
 
 | Flag | O que permite |

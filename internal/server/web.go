@@ -924,6 +924,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 
 	registerWorkspaceHandlers()
 	registerTelegramHandlers()
+	registerAlexaHandlers()
 	tryStartTelegramBot()
 	registerSchedulerHandlers()
 	registerVoiceHandlers()

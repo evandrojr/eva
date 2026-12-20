@@ -1,0 +1,587 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "eva",
+      "intents": [
+        {
+          "name": "AMAZON.CancelIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.HelpIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.StopIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NavigateHomeIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.FallbackIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.YesIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NoIntent",
+          "samples": []
+        },
+        {
+          "name": "PodeFalarIntent",
+          "slots": [],
+          "samples": [
+            "pode falar",
+            "já pensou",
+            "e então",
+            "pronto",
+            "já tem a resposta",
+            "qual é a resposta"
+          ]
+        },
+        {
+          "name": "ConfigurarLembretesIntent",
+          "slots": [],
+          "samples": [
+            "configurar lembretes",
+            "criar lembretes de remédio",
+            "ativar lembretes"
+          ]
+        },
+        {
+          "name": "Fala_eu",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "eu {fala}"
+          ]
+        },
+        {
+          "name": "Fala_me",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "me {fala}"
+          ]
+        },
+        {
+          "name": "Fala_como",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "como {fala}"
+          ]
+        },
+        {
+          "name": "Fala_oque",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "o que {fala}"
+          ]
+        },
+        {
+          "name": "Fala_o",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "o {fala}"
+          ]
+        },
+        {
+          "name": "Fala_a",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "a {fala}"
+          ]
+        },
+        {
+          "name": "Fala_que",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "que {fala}"
+          ]
+        },
+        {
+          "name": "Fala_quando",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "quando {fala}"
+          ]
+        },
+        {
+          "name": "Fala_onde",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "onde {fala}"
+          ]
+        },
+        {
+          "name": "Fala_porque",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "por que {fala}"
+          ]
+        },
+        {
+          "name": "Fala_qual",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "qual {fala}"
+          ]
+        },
+        {
+          "name": "Fala_quem",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "quem {fala}"
+          ]
+        },
+        {
+          "name": "Fala_quero",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "quero {fala}"
+          ]
+        },
+        {
+          "name": "Fala_preciso",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "preciso {fala}"
+          ]
+        },
+        {
+          "name": "Fala_pode",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "pode {fala}"
+          ]
+        },
+        {
+          "name": "Fala_voce",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "você {fala}"
+          ]
+        },
+        {
+          "name": "Fala_estou",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "estou {fala}"
+          ]
+        },
+        {
+          "name": "Fala_to",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "tô {fala}"
+          ]
+        },
+        {
+          "name": "Fala_hoje",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "hoje {fala}"
+          ]
+        },
+        {
+          "name": "Fala_tem",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "tem {fala}"
+          ]
+        },
+        {
+          "name": "Fala_tomei",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "tomei {fala}"
+          ]
+        },
+        {
+          "name": "Fala_ja",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "já {fala}"
+          ]
+        },
+        {
+          "name": "Fala_nao",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "não {fala}"
+          ]
+        },
+        {
+          "name": "Fala_minha",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "minha {fala}"
+          ]
+        },
+        {
+          "name": "Fala_meu",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "meu {fala}"
+          ]
+        },
+        {
+          "name": "Fala_vou",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "vou {fala}"
+          ]
+        },
+        {
+          "name": "Fala_fui",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "fui {fala}"
+          ]
+        },
+        {
+          "name": "Fala_esta",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "está {fala}"
+          ]
+        },
+        {
+          "name": "Fala_e",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "é {fala}"
+          ]
+        },
+        {
+          "name": "Fala_bomdia",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "bom dia {fala}"
+          ]
+        },
+        {
+          "name": "Fala_boatarde",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "boa tarde {fala}"
+          ]
+        },
+        {
+          "name": "Fala_boanoite",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "boa noite {fala}"
+          ]
+        },
+        {
+          "name": "Fala_sinto",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "sinto {fala}"
+          ]
+        },
+        {
+          "name": "Fala_dormi",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "dormi {fala}"
+          ]
+        },
+        {
+          "name": "Fala_comi",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "comi {fala}"
+          ]
+        },
+        {
+          "name": "Fala_ontem",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "ontem {fala}"
+          ]
+        },
+        {
+          "name": "Fala_ainda",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "ainda {fala}"
+          ]
+        },
+        {
+          "name": "Fala_isso",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "isso {fala}"
+          ]
+        },
+        {
+          "name": "Fala_diga",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "diga {fala}"
+          ]
+        },
+        {
+          "name": "Fala_olha",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "olha {fala}"
+          ]
+        },
+        {
+          "name": "Fala_entao",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "então {fala}"
+          ]
+        },
+        {
+          "name": "Fala_escuta",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "escuta {fala}"
+          ]
+        },
+        {
+          "name": "Fala_conta",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "conta {fala}"
+          ]
+        },
+        {
+          "name": "Fala_fala",
+          "slots": [
+            {
+              "name": "fala",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "fala {fala}"
+          ]
+        }
+      ],
+      "types": []
+    }
+  }
+}
