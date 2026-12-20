@@ -484,11 +484,14 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		home, _ := os.UserHomeDir()
 		data, err := os.ReadFile(filepath.Join(home, ".eva", "config.json"))
 		if err != nil {
-			json.NewEncoder(w).Encode(map[string]any{})
+			json.NewEncoder(w).Encode(map[string]any{"tts_enabled": true})
 			return
 		}
 		var cfg map[string]any
 		json.Unmarshal(data, &cfg)
+		if _, ok := cfg["tts_enabled"]; !ok {
+			cfg["tts_enabled"] = true
+		}
 		if key, ok := cfg["llm_api_key"].(string); ok && key != "" {
 			cfg["llm_api_key_masked"] = telegram.MaskToken(key)
 			delete(cfg, "llm_api_key")
@@ -553,6 +556,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			cfg["insecure_skip_verify"] = r.FormValue("insecure_skip_verify") == "true"
 			if v := r.FormValue("tts_provider"); v != "" { cfg["tts_provider"] = v }
 			if v := r.FormValue("supertonic_voice"); v != "" { cfg["supertonic_voice"] = v }
+			cfg["tts_enabled"] = r.FormValue("tts_enabled") == "true"
 		}
 
 		log.Printf("[CONFIG-SAVE] Config final: %v", cfg)
