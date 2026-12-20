@@ -1899,6 +1899,7 @@ func telegramAgentFn() func(chatID int64, sessionID string, text string, goalMod
 			MaxContextTokens:     maxCtx,
 			OnTelegramMsg:        telegramMsgFn(),
 			OnlyGoalOnAiGatiator: onlyGoalAi,
+			PlainTextOutput:      true,
 		}
 		sessionMutex.Lock()
 		ag, ok := sessions[sessionID]

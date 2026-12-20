@@ -137,55 +137,24 @@ func (b *Bot) pollLoop(ctx context.Context) {
 
 func (b *Bot) processMessage(msg *TGMessage) {
 	reply := b.handler(msg.Chat.ID, msg.From.ID, msg.Text)
-	if reply == "" {
+	if strings.TrimSpace(reply) == "" {
 		return
 	}
-	// Strip ANSI escape codes produced by the agent
-	reply = ansiRe.ReplaceAllString(reply, "")
-	reply = strings.TrimSpace(reply)
-	// Convert markdown to Telegram HTML
-	reply = FormatForTelegram(reply)
-	// Split at 4096 chars (Telegram limit)
-	for _, chunk := range splitMessage(reply, 4096) {
-		b.sendMessage(msg.Chat.ID, chunk)
-	}
+	b.sendMessage(msg.Chat.ID, reply)
 }
 
-// mdToHTML converts simple Markdown to HTML for Telegram's HTML parse mode.
-func mdToHTML(s string) string {
-	// Escape HTML first to prevent injection
-	s = strings.NewReplacer(
-		"&", "&amp;",
-		"<", "&lt;",
-		">", "&gt;",
-	).Replace(s)
-	// Inline code: `code`
-	reCode := regexp.MustCompile("`([^`]+)`")
-	s = reCode.ReplaceAllString(s, "<code>$1</code>")
-	// Bold: **text** or __text__
-	s = regexp.MustCompile(`\*\*(.+?)\*\*`).ReplaceAllString(s, "<b>$1</b>")
-	s = regexp.MustCompile(`__(.+?)__`).ReplaceAllString(s, "<b>$1</b>")
-	// Links: [text](url)
-	s = regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`).ReplaceAllString(s, `<a href="$2">$1</a>`)
-	// Headers: ### text, ## text, # text
-	s = regexp.MustCompile(`(?m)^(?:#{1,6})\s+(.+)$`).ReplaceAllString(s, "<b>$1</b>")
-	// Horizontal rules: ---
-	s = regexp.MustCompile(`(?m)^---+\s*$`).ReplaceAllString(s, "\n—\n")
-	// Multiple newlines → single <br>
-	s = regexp.MustCompile(`\n{3,}`).ReplaceAllString(s, "\n\n")
-	// No <br> for single newline — Telegram preserves them in HTML
-	return s
-}
-
+// sendMessage sanitizes text to plain text and sends it without parse_mode,
+// splitting at the Telegram limit of 4096 characters.
 func (b *Bot) sendMessage(chatID int64, text string) error {
-	const maxLen = 4000
-	for _, part := range splitMessage(text, maxLen) {
-		_, err := b.apiCall("sendMessage", map[string]any{
-			"chat_id":    chatID,
-			"text":       mdToHTML(part),
-			"parse_mode": "HTML",
-		})
-		if err != nil {
+	text = SanitizeText(ansiRe.ReplaceAllString(text, ""))
+	if text == "" {
+		return nil
+	}
+	for _, part := range splitMessage(text, maxMessageRunes) {
+		if _, err := b.apiCall("sendMessage", map[string]any{
+			"chat_id": chatID,
+			"text":    part,
+		}); err != nil {
 			return err
 		}
 	}
@@ -242,28 +211,43 @@ func (b *Bot) apiCall(method string, params map[string]any) (map[string]any, err
 	return result, nil
 }
 
+// maxMessageRunes is the Telegram limit (4096 characters per message).
+const maxMessageRunes = 4096
+
+// splitMessage splits text into parts of at most maxLen characters (runes),
+// preferring to break at a newline, then at a space.
 func splitMessage(text string, maxLen int) []string {
-	if len(text) <= maxLen {
+	r := []rune(text)
+	if len(r) <= maxLen {
 		return []string{text}
 	}
 	var parts []string
-	for len(text) > 0 {
-		if len(text) <= maxLen {
-			parts = append(parts, text)
+	for len(r) > 0 {
+		if len(r) <= maxLen {
+			parts = append(parts, string(r))
 			break
 		}
-		chunk := text[:maxLen]
-		// Prefer splitting at newline
-		if idx := strings.LastIndex(chunk, "\n"); idx > maxLen/2 {
-			chunk = text[:idx]
-		} else {
-			// Avoid breaking HTML entities (&amp; &lt; etc.)
-			if idx := strings.LastIndex(chunk, "&"); idx > maxLen/2 {
-				chunk = text[:idx]
+		cut := maxLen
+		for i := maxLen - 1; i > maxLen/2; i-- {
+			if r[i] == '\n' {
+				cut = i
+				break
 			}
 		}
-		parts = append(parts, chunk)
-		text = text[len(chunk):]
+		if cut == maxLen {
+			for i := maxLen - 1; i > maxLen/2; i-- {
+				if r[i] == ' ' {
+					cut = i
+					break
+				}
+			}
+		}
+		parts = append(parts, string(r[:cut]))
+		r = r[cut:]
+		for len(r) > 0 && (r[0] == '\n' || r[0] == ' ') && cut < maxLen {
+			r = r[1:]
+			break
+		}
 	}
 	return parts
 }
@@ -275,10 +259,10 @@ type Update struct {
 }
 
 type TGMessage struct {
-	MessageID int      `json:"message_id"`
-	From      TGUser   `json:"from"`
-	Chat      TGChat   `json:"chat"`
-	Text      string   `json:"text"`
+	MessageID int    `json:"message_id"`
+	From      TGUser `json:"from"`
+	Chat      TGChat `json:"chat"`
+	Text      string `json:"text"`
 }
 
 type TGUser struct {

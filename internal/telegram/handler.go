@@ -69,19 +69,19 @@ func (h *CommandHandler) Handle(chatID int64, userID int64, text string) string 
 
 	switch {
 	case text == "/start":
-		return "👩‍🦰 <b>EVA</b> — AI Agent\n\n" +
+		return "👩‍🦰 EVA — AI Agent\n\n" +
 			"/new — nova conversa\n" +
-			"/goal &lt;objetivo&gt; — executa até atingir o objetivo\n" +
-			"/workspace &lt;nome&gt; — mudar workspace\n" +
-			"/fale &lt;texto&gt; — fala o texto em voz alta no celular\n" +
+			"/goal seu objetivo — executa até atingir o objetivo\n" +
+			"/workspace nome — mudar workspace\n" +
+			"/fale seu texto — fala o texto em voz alta no celular\n" +
 			"/volume [0-100|+|-] — ver ou ajustar o volume\n" +
 			"/status — status atual\n" +
-			"<i>Qualquer texto</i> — enviar para Eva"
+			"Qualquer texto — enviar para Eva"
 
 	case isSpeakCmd(text):
 		msg, _ := parseSpeak(text)
 		if msg == "" {
-			return "Use: /fale &lt;texto&gt;"
+			return "Use: /fale seu texto"
 		}
 		if h.speakFn == nil {
 			return "Voz não disponível."
