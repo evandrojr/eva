@@ -358,6 +358,25 @@ func runVoicePipeline(ctx context.Context, s voiceSettings, logger *slog.Logger)
 		WakeTrim:    time.Duration(s.WakeTrimMS) * time.Millisecond,
 		WakeTimeout: 5 * time.Second,
 	}
+
+	// Diagnóstico opcional (EVA_VOICE_DEBUG=1): loga o pico de RMS por segundo,
+	// o estado do VAD e o momento da chamada. Serve para calibrar os limiares do
+	// VAD quando a chamada é detectada mas nenhuma fala é transcrita.
+	if os.Getenv("EVA_VOICE_DEBUG") != "" {
+		var peak float64
+		next := time.Now().Add(time.Second)
+		l.OnLevel = func(level float64) {
+			if level > peak {
+				peak = level
+			}
+			if now := time.Now(); !now.Before(next) {
+				log.Printf("[VOICE-DBG] rms pico=%.4f limiar_inicio=%.3f limiar_fim=%.3f vad_ativo=%v",
+					peak, s.VADStart, s.VADEnd, detector.Active())
+				peak = 0
+				next = now.Add(time.Second)
+			}
+		}
+	}
 	log.Printf("[VOICE] ouvido ligado: diga %q e fale", s.WakeWord)
 	return l.Run(ctx, false)
 }

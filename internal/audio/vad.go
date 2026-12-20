@@ -163,7 +163,7 @@ func (d *Detector) emit() []Utterance {
 
 	duration := time.Duration(float64(len(samples)) / float64(d.format.SampleRate) * float64(time.Second))
 	if duration < time.Duration(d.cfg.MinSpeechMS)*time.Millisecond {
-		d.logger.Debug("fala descartada por duração mínima", "duration", duration)
+		d.logger.Info("fala descartada por duração mínima", "duration", duration)
 		return nil
 	}
 	cp := append([]int16(nil), samples...)

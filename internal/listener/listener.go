@@ -245,6 +245,7 @@ func (l *Listener) handle(ctx context.Context, utterance audio.Utterance) (bool,
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {
+		l.Logger.Info("transcrição vazia", "duração", utterance.Duration.Round(time.Millisecond))
 		return false, nil
 	}
 	l.Logger.Info("transcrição", "texto", text)
