@@ -13,12 +13,12 @@ import (
 
 // WorkspaceConfig is stored in ~/.eva/workspaces/<id>/config.json
 type WorkspaceConfig struct {
-	ID                   string `json:"id"`
-	Name                 string `json:"name"`
-	Path                 string `json:"path"`
+	ID                    string `json:"id"`
+	Name                  string `json:"name"`
+	Path                  string `json:"path"`
 	AllowOutsideWorkspace bool   `json:"allow_outside_workspace"`
-	CreatedAt            string `json:"created_at"`
-	UpdatedAt            string `json:"updated_at"`
+	CreatedAt             string `json:"created_at"`
+	UpdatedAt             string `json:"updated_at"`
 }
 
 func workspacesDir() string {

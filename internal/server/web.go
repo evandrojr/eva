@@ -7,9 +7,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/pem"
 	"embed"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"log"
@@ -278,9 +278,9 @@ func isAllowedPath(absPath string, allowedDirs []string) bool {
 }
 
 type conversationEnvelope struct {
-	WorkspaceID   string           `json:"workspace_id,omitempty"`
-	WorkspaceName string           `json:"workspace_name,omitempty"`
-	Messages      []agent.Message  `json:"messages"`
+	WorkspaceID   string          `json:"workspace_id,omitempty"`
+	WorkspaceName string          `json:"workspace_name,omitempty"`
+	Messages      []agent.Message `json:"messages"`
 }
 
 func saveConversation(sessionID, workspaceID, workspaceName string, ag *agent.Agent) {
@@ -521,7 +521,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		// Atualiza com novos valores do request
 		contentType := r.Header.Get("Content-Type")
 		log.Printf("[CONFIG-SAVE] Content-Type: %s", contentType)
-		
+
 		if strings.Contains(contentType, "application/json") {
 			var updates map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&updates); err != nil {
@@ -539,10 +539,18 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		} else {
 			r.ParseForm()
 			log.Printf("[CONFIG-SAVE] Form recebido: %v", r.Form)
-			if v := r.FormValue("model"); v != "" { cfg["model"] = v }
-			if v := r.FormValue("gateway"); v != "" { cfg["gateway"] = v }
-			if v := r.FormValue("firecrawl"); v != "" { cfg["firecrawl"] = v }
-			if v := r.FormValue("llm_api_key"); v != "" { cfg["llm_api_key"] = v }
+			if v := r.FormValue("model"); v != "" {
+				cfg["model"] = v
+			}
+			if v := r.FormValue("gateway"); v != "" {
+				cfg["gateway"] = v
+			}
+			if v := r.FormValue("firecrawl"); v != "" {
+				cfg["firecrawl"] = v
+			}
+			if v := r.FormValue("llm_api_key"); v != "" {
+				cfg["llm_api_key"] = v
+			}
 			cfg["perm_internet"] = r.FormValue("perm_internet") == "true"
 			cfg["perm_read"] = r.FormValue("perm_read") == "true"
 			cfg["perm_write"] = r.FormValue("perm_write") == "true"
@@ -551,8 +559,12 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			cfg["perm_root"] = r.FormValue("perm_root") == "true"
 			cfg["verbose"] = r.FormValue("verbose") == "true"
 			cfg["insecure_skip_verify"] = r.FormValue("insecure_skip_verify") == "true"
-			if v := r.FormValue("tts_provider"); v != "" { cfg["tts_provider"] = v }
-			if v := r.FormValue("supertonic_voice"); v != "" { cfg["supertonic_voice"] = v }
+			if v := r.FormValue("tts_provider"); v != "" {
+				cfg["tts_provider"] = v
+			}
+			if v := r.FormValue("supertonic_voice"); v != "" {
+				cfg["supertonic_voice"] = v
+			}
 		}
 
 		log.Printf("[CONFIG-SAVE] Config final: %v", cfg)
@@ -896,10 +908,10 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 				return
 			}
 
-		// Not JSON — return raw text as lines (similar to journalctl fallback)
-		rawLines := strings.Split(strings.TrimSpace(string(data)), "\n")
-		json.NewEncoder(w).Encode(map[string]any{"logs": []any{}, "raw": rawLines, "source": "http"})
-		return
+			// Not JSON — return raw text as lines (similar to journalctl fallback)
+			rawLines := strings.Split(strings.TrimSpace(string(data)), "\n")
+			json.NewEncoder(w).Encode(map[string]any{"logs": []any{}, "raw": rawLines, "source": "http"})
+			return
 		}
 		if resp != nil {
 			resp.Body.Close()
@@ -1075,23 +1087,23 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 			json.Unmarshal(cfgData, &savedCfg)
 		}
 
-	// Usa valor do formulário se presente, senão usa arquivo salvo
-	getVal := func(key string) string {
-		if v := r.FormValue(key); v != "" {
-			return v
+		// Usa valor do formulário se presente, senão usa arquivo salvo
+		getVal := func(key string) string {
+			if v := r.FormValue(key); v != "" {
+				return v
+			}
+			if v, ok := savedCfg[key].(string); ok {
+				return v
+			}
+			// Default values
+			if key == "gateway" {
+				return "http://localhost:1313/v1/chat/completions"
+			}
+			if key == "model" {
+				return "llama3"
+			}
+			return ""
 		}
-		if v, ok := savedCfg[key].(string); ok {
-			return v
-		}
-		// Default values
-		if key == "gateway" {
-			return "http://localhost:1313/v1/chat/completions"
-		}
-		if key == "model" {
-			return "llama3"
-		}
-		return ""
-	}
 
 		getBool := func(key string) bool {
 			if r.FormValue("perm_"+key) == "true" {
@@ -1140,7 +1152,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		permExec := getBool("exec")
 		permRoot := getBool("root")
 		verbose := getBool("verbose")
-		
+
 		sessionID := r.FormValue("session_id")
 		if sessionID == "" {
 			sessionID = fmt.Sprintf("%d", time.Now().UnixNano())
@@ -1314,12 +1326,18 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		// Helper to safely get bool from config
 		getBool := func(key string) bool {
 			v, ok := cfg[key]
-			if !ok { return false }
+			if !ok {
+				return false
+			}
 			switch b := v.(type) {
-			case bool: return b
-			case string: return b == "true" || b == "1"
-			case float64: return b != 0
-			default: return false
+			case bool:
+				return b
+			case string:
+				return b == "true" || b == "1"
+			case float64:
+				return b != 0
+			default:
+				return false
 			}
 		}
 
@@ -1607,28 +1625,28 @@ func min(a, b int) int {
 // ─── Model context window sizes (tokens) ─────────────────────────────────────
 
 var modelMaxTokens = map[string]int{
-	"deepseek-chat":       64000,
-	"deepseek-reasoner":   64000,
-	"deepseek-v3":         64000,
-	"deepseek-r1":         64000,
-	"gpt-4o":              128000,
-	"gpt-4o-mini":         128000,
-	"gpt-4-turbo":         128000,
-	"gpt-4":               128000,
-	"gpt-3.5":             16000,
-	"claude-3-5-sonnet":   200000,
-	"claude-3-5-haiku":    200000,
-	"claude-3-opus":       200000,
-	"claude-3-haiku":      200000,
-	"claude-3-sonnet":     200000,
-	"llama-3":             128000,
-	"llama3":              128000,
-	"mistral":             32000,
-	"mixtral":             32000,
-	"gemini-pro":          128000,
-	"gemini-flash":        128000,
-	"qwen":                128000,
-	"minimax":             245000,
+	"deepseek-chat":     64000,
+	"deepseek-reasoner": 64000,
+	"deepseek-v3":       64000,
+	"deepseek-r1":       64000,
+	"gpt-4o":            128000,
+	"gpt-4o-mini":       128000,
+	"gpt-4-turbo":       128000,
+	"gpt-4":             128000,
+	"gpt-3.5":           16000,
+	"claude-3-5-sonnet": 200000,
+	"claude-3-5-haiku":  200000,
+	"claude-3-opus":     200000,
+	"claude-3-haiku":    200000,
+	"claude-3-sonnet":   200000,
+	"llama-3":           128000,
+	"llama3":            128000,
+	"mistral":           32000,
+	"mixtral":           32000,
+	"gemini-pro":        128000,
+	"gemini-flash":      128000,
+	"qwen":              128000,
+	"minimax":           245000,
 }
 
 const defaultMaxTokens = 64000
@@ -1689,20 +1707,20 @@ func registerCompactHandler() {
 		if model == "" {
 			model = "deepseek-chat"
 		}
-// Get API Key and Insecure setting from saved config for compact handler
-var apiKey string
-var insecureSkipVerify bool
-if cfgData, err := os.ReadFile(filepath.Join(home, ".eva", "config.json")); err == nil {
-	var cfg map[string]any
-	if json.Unmarshal(cfgData, &cfg) == nil {
-		if v, ok := cfg["llm_api_key"].(string); ok {
-			apiKey = v
+		// Get API Key and Insecure setting from saved config for compact handler
+		var apiKey string
+		var insecureSkipVerify bool
+		if cfgData, err := os.ReadFile(filepath.Join(home, ".eva", "config.json")); err == nil {
+			var cfg map[string]any
+			if json.Unmarshal(cfgData, &cfg) == nil {
+				if v, ok := cfg["llm_api_key"].(string); ok {
+					apiKey = v
+				}
+				if v, ok := cfg["insecure_skip_verify"].(bool); ok {
+					insecureSkipVerify = v
+				}
+			}
 		}
-		if v, ok := cfg["insecure_skip_verify"].(bool); ok {
-			insecureSkipVerify = v
-		}
-	}
-}
 
 		summaryPrompt := []map[string]any{
 			{"role": "system", "content": "You are a helpful assistant. Summarize the following conversation into a compact but complete summary that preserves all important facts, decisions, code snippets, file paths, and context. Write in the same language as the conversation. Be thorough but concise."},
@@ -1940,6 +1958,7 @@ func tryStartTelegramBot() bool {
 	handler.SetSpeakFn(telegramSpeakFn)
 	handler.SetVolumeFn(volumeCommand)
 	bot := telegram.New(cfg.Token, handler.Handle)
+	bot.SetInterceptor(telegramHelpInterceptor)
 	uname, err := bot.TestConnection()
 	if err != nil {
 		log.Printf("[TELEGRAM] Auto-start failed: %s", strings.ReplaceAll(err.Error(), cfg.Token, "<token>"))
@@ -2047,8 +2066,9 @@ func registerTelegramHandlers() {
 		agentFn := telegramAgentFn()
 		handler := telegram.NewCommandHandler(nil, cfg.AllowedUsers, agentFn, nil)
 		handler.SetSpeakFn(telegramSpeakFn)
-	handler.SetVolumeFn(volumeCommand)
-	bot := telegram.New(cfg.Token, handler.Handle)
+		handler.SetVolumeFn(volumeCommand)
+		bot := telegram.New(cfg.Token, handler.Handle)
+		bot.SetInterceptor(telegramHelpInterceptor)
 
 		uname, err := bot.TestConnection()
 		if err != nil {
@@ -2090,7 +2110,7 @@ func registerTelegramHandlers() {
 		cfg := loadTelegramConfig()
 		errs := []string{}
 		for _, uid := range cfg.AllowedUsers {
-			if err := tgBot.SendMessage(uid, "🧪 Mensagem de teste do EVA — " + time.Now().Format("15:04:05")); err != nil {
+			if err := tgBot.SendMessage(uid, "🧪 Mensagem de teste do EVA — "+time.Now().Format("15:04:05")); err != nil {
 				errs = append(errs, fmt.Sprintf("user %d: %v", uid, err))
 			}
 		}
