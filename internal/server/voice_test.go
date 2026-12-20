@@ -1,15 +1,21 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eva/agent/internal/agent"
 	"github.com/evandrojr/vox/stt"
+	"github.com/evandrojr/vox/wake"
 )
 
 func TestVoiceMessage(t *testing.T) {
@@ -152,5 +158,114 @@ func TestAppendVoiceNotice(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".eva", "voice_notice_at")); err != nil {
 		t.Errorf("marca de limite de aviso não foi gravada: %v", err)
+	}
+}
+
+// TestVoiceWakeWordsAceitaOiEvaEHeyJarvis prova o caminho completo do
+// voice_wake_words: o config.json com as duas palavras vira wake.Config.Words
+// e o detector aceita um evento "oi_eva" E um evento "hey_jarvis" — os dois
+// valem juntos (a palavra extra não configurada continua filtrada).
+func TestVoiceWakeWordsAceitaOiEvaEHeyJarvis(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	cfg := map[string]any{
+		"voice_wake_word":  "hey_jarvis",
+		"voice_wake_words": []any{"oi_eva", "hey_jarvis"},
+	}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".eva"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".eva", "config.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := loadVoiceSettings()
+	if !reflect.DeepEqual(s.WakeWords, []string{"oi_eva", "hey_jarvis"}) {
+		t.Fatalf("voice_wake_words = %v; quero [oi_eva hey_jarvis]", s.WakeWords)
+	}
+
+	// Sidecar falso: anuncia as duas palavras configuradas e uma que não está.
+	script := filepath.Join(home, "fake-sidecar.sh")
+	contents := "#!/bin/sh\n" +
+		"printf '{\"ready\":true}\\n'\n" +
+		"printf '{\"event\":\"wake\",\"word\":\"oi_eva\",\"score\":0.93}\\n'\n" +
+		"printf '{\"event\":\"wake\",\"word\":\"hey_jarvis\",\"score\":0.88}\\n'\n" +
+		"printf '{\"event\":\"wake\",\"word\":\"alexa\",\"score\":0.95}\\n'\n" +
+		"cat > /dev/null\n"
+	if err := os.WriteFile(script, []byte(contents), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// O mesmo detector que runVoicePipeline monta com as configurações lidas.
+	detector, err := wake.New(wake.Config{
+		Word:         s.WakeWord,
+		Words:        s.WakeWords,
+		Command:      "/bin/sh",
+		Args:         []string{script},
+		Threshold:    s.WakeThreshold,
+		VADThreshold: s.WakeVADThreshold,
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := detector.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer detector.Close()
+
+	want := map[string]float64{"oi_eva": 0.93, "hey_jarvis": 0.88}
+	got := map[string]float64{}
+	for i := 0; i < len(want); i++ {
+		select {
+		case event, ok := <-detector.Events():
+			if !ok {
+				t.Fatal("canal de eventos fechou antes das duas palavras de chamada")
+			}
+			got[event.Word] = event.Score
+		case <-time.After(2 * time.Second):
+			t.Fatalf("eventos recebidos = %v; esperava oi_eva e hey_jarvis", got)
+		}
+	}
+	for word, score := range want {
+		if got[word] != score {
+			t.Errorf("evento %q = %.2f; quero %.2f (voice_wake_words deve aceitar oi_eva e hey_jarvis juntos)", word, got[word], score)
+		}
+	}
+	select {
+	case event := <-detector.Events():
+		t.Errorf("palavra não configurada passou pelo filtro: %+v", event)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// TestVoiceMessagePalavrasExtras: mesmo quando o sidecar não detecta a
+// chamada e o STT transcreve a palavra junto com a fala, qualquer palavra
+// configurada (principal ou extra) vale — o prefixo é removido.
+func TestVoiceMessagePalavrasExtras(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"extra oi_eva com vírgula", "oi eva, me ajuda", "me ajuda"},
+		{"extra oi_eva sem pontuação", "oi eva liga a luz", "liga a luz"},
+		{"principal hey_jarvis", "hey jarvis, que horas são?", "que horas são?"},
+		{"palavra extra maiúscula", "OI EVA, tudo bem?", "tudo bem?"},
+		{"palavra não configurada continua ignorada", "alexa liga a luz", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := voiceMessage(tt.text, "hey_jarvis", false, "oi_eva", "hey_jarvis")
+			if got != tt.want {
+				t.Errorf("voiceMessage(%q) = %q; quero %q", tt.text, got, tt.want)
+			}
+		})
 	}
 }

@@ -538,8 +538,10 @@ func runVoicePipeline(ctx context.Context, s voiceSettings, logger *slog.Logger)
 // voiceMessage decide o que fazer com o texto transcrito: com wake word
 // configurada, só aceita falas capturadas após a chamada (o texto chega
 // integral, sem precisar remover o prefixo); sem wake word, remove um
-// prefixo de chamada que o STT porventura tenha transcrito junto.
-func voiceMessage(text, wakeWord string, wakeTriggered bool) string {
+// prefixo de chamada que o STT porventura tenha transcrito junto. extraWords
+// são os nomes de voice_wake_words: valem junto com a palavra principal
+// (ex.: "Oi Eva" e "hey jarvis"), inclusive no prefixo transcrito.
+func voiceMessage(text, wakeWord string, wakeTriggered bool, extraWords ...string) string {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return ""
@@ -550,15 +552,20 @@ func voiceMessage(text, wakeWord string, wakeTriggered bool) string {
 	if wakeTriggered {
 		return text
 	}
-	// Fala sem chamada: ignora, a menos que comece com a palavra de chamada
-	// (caso em que o STT a transcreveu junto — remove o prefixo). O nome do
-	// modelo pode usar underscore ("hey_jarvis") enquanto o STT transcreve
-	// com espaço ("hey jarvis").
+	// Fala sem chamada: ignora, a menos que comece com uma das palavras de
+	// chamada (caso em que o STT a transcreveu junto — remove o prefixo). O
+	// nome do modelo pode usar underscore ("hey_jarvis", "oi_eva") enquanto o
+	// STT transcreve com espaço ("hey jarvis", "oi eva").
 	lower := strings.ToLower(text)
-	wakeLower := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(wakeWord, "_", " ")))
-	if idx := strings.Index(lower, wakeLower); idx >= 0 && idx <= 1 {
-		rest := text[idx+len(wakeLower):]
-		return strings.TrimSpace(strings.TrimLeft(rest, ",.:;!?-–— "))
+	for _, word := range append([]string{wakeWord}, extraWords...) {
+		wakeLower := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(word, "_", " ")))
+		if wakeLower == "" {
+			continue
+		}
+		if idx := strings.Index(lower, wakeLower); idx >= 0 && idx <= 1 {
+			rest := text[idx+len(wakeLower):]
+			return strings.TrimSpace(strings.TrimLeft(rest, ",.:;!?-–— "))
+		}
 	}
 	return ""
 }
@@ -570,7 +577,7 @@ func handleVoiceUtterance(ctx context.Context, text string) error {
 	defer voiceMu.Unlock()
 
 	settings := loadVoiceSettings()
-	msg := voiceMessage(text, settings.WakeWord, listener.WakeTriggered(ctx))
+	msg := voiceMessage(text, settings.WakeWord, listener.WakeTriggered(ctx), settings.WakeWords...)
 	if msg == "" {
 		return nil
 	}
