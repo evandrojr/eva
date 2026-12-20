@@ -1,0 +1,22 @@
+{
+  "manifest": {
+    "publishingInformation": {
+      "locales": {
+        "pt-BR": {
+          "name": "Eva",
+          "summary": "Conversa por voz com a Eva.",
+          "description": "Skill de uso pessoal (não publicada): conversa por voz com o assistente EVA.",
+          "examplePhrases": ["Alexa, abrir eva", "Alexa, fala com a eva", "Alexa, pedir para a eva"],
+          "keywords": ["eva"]
+        }
+      },
+      "isAvailableWorldwide": false,
+      "testingInstructions": "Uso pessoal. Não enviar para certificação.",
+      "category": "ORGANIZERS_AND_ASSISTANTS",
+      "distributionCountries": []
+    },
+    "apis": { "custom": {} },
+    "manifestVersion": "1.0",
+    "permissions": [{ "name": "alexa::alerts:reminders:skill:readwrite" }]
+  }
+}
