@@ -18,7 +18,11 @@ package server
 //	voice_wake_hold_ms       int    (1000)
 //	voice_wake_trim_ms       int    (150)
 //	voice_stt_binary         string (/usr/lib/voxtype/voxtype-onnx-avx2)
-//	voice_stt_engine         string ("parakeet")
+//	voice_stt_engine         string ("parakeet"; use "transcribe-cpp" para o
+//	                               sidecar ggml do ditado do Orca, que roda em
+//	                               CPUs sem AVX — padrão do binário vira
+//	                               ~/.local/share/eva-speech/eva-stt e do
+//	                               modelo o gguf em ~/.config/orca/speech-models)
 //	voice_stt_model          string (~/.local/share/voxtype/models/parakeet-tdt-0.6b-v3-int8)
 //	voice_stt_threads        int    (8)
 //	voice_stt_language       string ("pt-BR")
@@ -227,6 +231,20 @@ func loadVoiceSettings() voiceSettings {
 	num("voice_piper_speed", &s.PiperSpeed)
 	num("voice_piper_pause", &s.PiperPause)
 
+	// Engine "transcribe-cpp" (ggml, o mesmo do ditado do Orca; não exige
+	// AVX): quando binário/modelo ainda são os padrões do voxtype, cai nos
+	// caminhos do sidecar e do modelo gguf baixado pelo Orca.
+	if strings.EqualFold(strings.TrimSpace(s.STTEngine), "transcribe-cpp") {
+		d := defaultVoiceSettings()
+		if s.STTBinary == d.STTBinary {
+			s.STTBinary = filepath.Join(home, ".local", "share", "eva-speech", "eva-stt")
+		}
+		if s.STTModel == d.STTModel {
+			s.STTModel = filepath.Join(home, ".config", "orca", "speech-models",
+				"parakeet-tdt-0.6b-v3-int8", "parakeet-tdt-0.6b-v3-Q8_0.gguf")
+		}
+	}
+
 	// Repassa os caminhos configurados para o provider Piper do tts.go.
 	if s.PiperPython != "" {
 		PiperPython = s.PiperPython
@@ -399,6 +417,26 @@ func registerVoiceHandlers() {
 	})
 }
 
+// newTranscriber escolhe o adaptador de STT pelo voice_stt_engine:
+// "transcribe-cpp" usa o sidecar ggml (roda em CPUs sem AVX); qualquer
+// outro valor ("parakeet", "whisper", vazio) usa o CLI voxtype, como antes.
+func newTranscriber(s voiceSettings, logger *slog.Logger) (stt.Transcriber, error) {
+	if strings.EqualFold(strings.TrimSpace(s.STTEngine), "transcribe-cpp") {
+		return stt.NewTranscribeCpp(stt.TranscribeCppConfig{
+			Binary:   s.STTBinary,
+			Model:    s.STTModel,
+			Language: s.STTLanguage,
+		}, logger)
+	}
+	return stt.NewVoxtype(stt.VoxtypeConfig{
+		Binary:   s.STTBinary,
+		Language: s.STTLanguage,
+		Engine:   s.STTEngine,
+		Model:    s.STTModel,
+		Threads:  s.STTThreads,
+	}, logger)
+}
+
 // runVoicePipeline monta capture + VAD + wake + STT e escuta até o contexto
 // acabar ou a captura falhar.
 func runVoicePipeline(ctx context.Context, s voiceSettings, logger *slog.Logger) error {
@@ -418,13 +456,7 @@ func runVoicePipeline(ctx context.Context, s voiceSettings, logger *slog.Logger)
 		capture.Close()
 		return fmt.Errorf("vad: %w", err)
 	}
-	transcriber, err := stt.NewVoxtype(stt.VoxtypeConfig{
-		Binary:   s.STTBinary,
-		Language: s.STTLanguage,
-		Engine:   s.STTEngine,
-		Model:    s.STTModel,
-		Threads:  s.STTThreads,
-	}, logger)
+	transcriber, err := newTranscriber(s, logger)
 	if err != nil {
 		capture.Close()
 		return fmt.Errorf("stt: %w", err)
