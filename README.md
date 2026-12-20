@@ -51,6 +51,17 @@ Isso cria o usuário de sistema `eva` (home `/var/lib/eva`), instala o binário 
 O serviço roda como usuário **`eva`** (não root) na porta **11333** com HTTPS
 auto-assinado. O `NoNewPrivileges=true` impede escalonamento de privilégio.
 
+> **Para usar a voz**, prefira um **serviço de usuário** do systemd
+> (`~/.config/systemd/user/eva.service`, `Wants=pipewire.service`): o
+> ouvido precisa do PipeWire da sessão e do `~/.eva/config.json` do seu
+> usuário — coisas que o usuário de sistema `eva` (`/var/lib/eva`) não
+> tem. Nesta máquina é assim que está:
+>
+> ```bash
+> systemctl --user enable --now eva.service   # sobe no boot via linger
+> journalctl --user -u eva -f                 # logs do ouvido ([VOICE])
+> ```
+
 ### Desinstalação
 
 ```bash
