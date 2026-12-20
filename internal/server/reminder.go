@@ -276,7 +276,49 @@ func clearReminderNotification(t ScheduledTask) {
 func runCmd(timeout time.Duration, name string, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	return exec.CommandContext(ctx, name, args...).Run()
+	c := exec.CommandContext(ctx, name, args...)
+	c.Env = desktopEnviron()
+	return c.Run()
+}
+
+// desktopEnviron completa o ambiente gráfico/áudio quando o EVA foi iniciado
+// fora da sessão (ssh, boot, serviço): sem DISPLAY e DBUS_SESSION_BUS_ADDRESS o
+// notify-send e o áudio não alcançam a tela do usuário. Pega os valores de um
+// processo da sessão do mesmo usuário (ex.: icewm) e, se não achar, usa padrões.
+func desktopEnviron() []string {
+	env := os.Environ()
+	have := func(k string) bool { return os.Getenv(k) != "" }
+	if have("DISPLAY") && have("DBUS_SESSION_BUS_ADDRESS") && have("XDG_RUNTIME_DIR") {
+		return env
+	}
+	want := map[string]string{}
+	if ents, err := os.ReadDir("/proc"); err == nil {
+		for _, e := range ents {
+			if _, err := strconv.Atoi(e.Name()); err != nil {
+				continue
+			}
+			data, err := os.ReadFile("/proc/" + e.Name() + "/environ") // só legível para processos do mesmo usuário
+			if err != nil {
+				continue
+			}
+			for _, kv := range strings.Split(string(data), "\x00") {
+				for _, k := range []string{"DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY"} {
+					if strings.HasPrefix(kv, k+"=") && want[k] == "" {
+						want[k] = kv[len(k)+1:]
+					}
+				}
+			}
+			if want["DISPLAY"] != "" && want["DBUS_SESSION_BUS_ADDRESS"] != "" {
+				break
+			}
+		}
+	}
+	for k, v := range want {
+		if !have(k) && v != "" {
+			env = append(env, k+"="+v)
+		}
+	}
+	return env
 }
 
 func hasCmd(name string) bool { _, err := exec.LookPath(name); return err == nil }
@@ -289,7 +331,7 @@ func deliverReminder(t ScheduledTask, text string) {
 	if hasCmd("termux-notification") { // Termux (celular)
 		args := []string{
 			"--id", notifID(t), "--title", title, "--content", text + " Já tomou?",
-			"--priority", "max", "--channel", "eva-lembretes",
+			"--priority", "max",
 			"--sound", "--vibrate", "800,400,800,400,800",
 			"--button1", "Já tomei", "--button1-action", "curl -s -X POST '" + ackURL + "' >/dev/null",
 		}
@@ -333,8 +375,10 @@ func notifySendHasActions() bool {
 func notifySendWithAction(t ScheduledTask, title, body, ackURL string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "notify-send", "-u", "critical", "-a", "EVA", "-t", "0",
-		"-A", "tomei=Já tomei", "-w", title, body).Output()
+	c := exec.CommandContext(ctx, "notify-send", "-u", "critical", "-a", "EVA", "-t", "0",
+		"-A", "tomei=Já tomei", "-w", title, body)
+	c.Env = desktopEnviron()
+	out, err := c.Output()
 	if err == nil && strings.TrimSpace(string(out)) == "tomei" {
 		AckReminder(t.ID)
 	}
