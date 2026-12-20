@@ -23,6 +23,18 @@ func TestParseSpeak(t *testing.T) {
 	}
 }
 
+func TestHandleFaleCaracteresInvisiveis(t *testing.T) {
+	var spoken string
+	h := NewCommandHandler(nil, []int64{1}, nil, nil)
+	h.SetSpeakFn(func(s string) string { spoken = s; return "ok" })
+	for _, in := range []string{"/fale\u00a0Boa noite", "\u200e/fale Boa noite", "/fale\u2009Boa noite", "\ufeff/fale  Boa noite "} {
+		spoken = ""
+		if got := h.Handle(1, 1, in); got != "ok" || spoken != "Boa noite" {
+			t.Errorf("%q -> %q spoken %q", in, got, spoken)
+		}
+	}
+}
+
 func TestHandleFaleEAcesso(t *testing.T) {
 	var spoken string
 	h := NewCommandHandler(nil, []int64{1}, nil, nil)
