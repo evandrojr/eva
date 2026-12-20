@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/eva/agent/internal/help"
+	"github.com/eva/agent/internal/telegram"
 	"github.com/evandrojr/vox/audio"
 	"github.com/evandrojr/vox/listener"
 )
@@ -123,34 +125,90 @@ type said struct {
 	bips int
 }
 
-func newTestHelp(t *testing.T, hs *fakeHS, cfg help.Config) (*helpManager, *runRec, *said) {
+type fakeTG struct {
+	mu     sync.Mutex
+	ops    []string // "msg:<texto>", "voice", "doc"
+	fail   bool
+	files  map[string][]byte
+	chatID int64
+}
+
+func (f *fakeTG) rec(op string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail {
+		return errTG
+	}
+	f.ops = append(f.ops, op)
+	return nil
+}
+func (f *fakeTG) SendMessage(_ int64, text string) error { return f.rec("msg:" + text) }
+func (f *fakeTG) SendVoice(_ int64, _ string, ogg []byte, _ int, _ string) error {
+	return f.rec("voice:" + string(ogg))
+}
+func (f *fakeTG) SendDocument(_ int64, name string, _ []byte, _ string) error {
+	return f.rec("doc:" + name)
+}
+func (f *fakeTG) DownloadFile(id string) ([]byte, error) { return f.files[id], nil }
+func (f *fakeTG) has(prefix string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, o := range f.ops {
+		if strings.HasPrefix(o, prefix) {
+			return true
+		}
+	}
+	return false
+}
+func (f *fakeTG) text() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, o := range f.ops {
+		if strings.HasPrefix(o, "msg:") {
+			return o
+		}
+	}
+	return ""
+}
+
+var errTG = errors.New("sem internet")
+
+const jrChat int64 = 569816047
+
+// newTestHelp monta o gerenciador com Telegram falso (tg) e, se hs != nil,
+// Matrix opcional. cfg vai para o help.json.
+func newTestHelp(t *testing.T, hs *fakeHS, cfg help.Config) (*helpManager, *runRec, *said, *fakeTG) {
 	t.Helper()
 	dir := t.TempDir()
 	m := newHelpManager()
 	m.logPath = filepath.Join(dir, "help_log.json")
 	m.cfgPath = filepath.Join(dir, "matrix.json")
+	m.helpPath = filepath.Join(dir, "help.json")
 	m.statePath = filepath.Join(dir, "matrix_state.json")
 	rr := &runRec{}
 	sd := &said{}
+	tg := &fakeTG{files: map[string][]byte{}}
 	m.run = rr.run
 	m.has = func(string) bool { return true }
 	m.speak = func(s string) { sd.mu.Lock(); sd.list = append(sd.list, s); sd.mu.Unlock() }
 	m.beep = func() { sd.mu.Lock(); sd.bips++; sd.mu.Unlock() }
-	m.callWait = 150 * time.Millisecond
+	m.telegram = func(help.Config) (tgSender, int64) { return tg, jrChat }
+	m.encodeOgg = func(pcm []int16, _ int) ([]byte, error) { return []byte("OGG"), nil }
+	m.transcribe = func(b []byte) (string, error) { return "transcrição de " + string(b), nil }
 	m.ajudaWait = 150 * time.Millisecond
-	if hs != nil {
-		cfg.Homeserver = hs.srv.URL
-	}
-	if cfg.UserID == "" {
-		cfg.UserID = "@eva-zete:test"
-		cfg.AccessToken = "tok"
-		cfg.Recipient = "@junior:test"
+	if cfg.DeviceName == "" {
 		cfg.DeviceName = "A56 de teste"
 	}
-	if err := help.SaveConfig(m.cfgPath, cfg); err != nil {
+	if err := help.SaveConfig(m.helpPath, cfg); err != nil {
 		t.Fatal(err)
 	}
-	return m, rr, sd
+	if hs != nil {
+		mc := help.Config{Homeserver: hs.srv.URL, UserID: "@eva-zete:test", AccessToken: "tok", Recipient: "@junior:test"}
+		if err := help.SaveConfig(m.cfgPath, mc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return m, rr, sd, tg
 }
 
 func waitFor(t *testing.T, what string, cond func() bool) {
@@ -180,45 +238,37 @@ func ctxWithAudio() context.Context {
 		audio.Utterance{PCM: pcm, Format: audio.DefaultFormat()})
 }
 
-func TestHelpEmergenciaMatrixChamadaSemRespostaUsaCelular(t *testing.T) {
-	hs := newFakeHS(t)
-	m, rr, _ := newTestHelp(t, hs, help.Config{RecipientPhone: "+5571999990000"})
+const phone = "+5571982864766"
 
+func said1(sd *said) []string {
+	sd.mu.Lock()
+	defer sd.mu.Unlock()
+	return append([]string(nil), sd.list...)
+}
+
+func TestHelpEmergenciaTelegramEDepoisLiga(t *testing.T) {
+	m, rr, _, tg := newTestHelp(t, nil, help.Config{RecipientPhone: phone})
 	reply, handled := m.HandleUtterance(ctxWithAudio(), "socorro, eu caí")
 	if !handled || reply != "Já avisei seu filho." {
 		t.Fatalf("reply=%q handled=%v", reply, handled)
 	}
-	waitFor(t, "ligação do celular", func() bool { return rr.has("termux-telephony-call") })
-
-	types := strings.Join(hs.types(), ",")
-	if types != "m.text,m.audio,m.call.invite,m.call.hangup" {
-		t.Fatalf("eventos Matrix = %s", types)
-	}
-	body := hs.find("m.room.message").Content["body"].(string)
-	for _, want := range []string{"EMERGÊNCIA", "socorro, eu caí", "Bateria:", "Aparelho: A56 de teste", "Hora:"} {
+	waitFor(t, "ligação", func() bool { return rr.has("termux-telephony-call " + phone) })
+	body := tg.text()
+	for _, want := range []string{"EMERGÊNCIA", "socorro, eu caí", "Bateria:", "Aparelho: A56 de teste", "Hora:", "Nível:"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("mensagem sem %q:\n%s", want, body)
 		}
 	}
-	if _, ok := hs.find("m.room.message").Content["formatted_body"]; ok {
-		t.Error("mensagem deve ser texto puro")
+	if !tg.has("voice:OGG") {
+		t.Errorf("faltou a mensagem de voz: %v", tg.ops)
 	}
-	inv := hs.find("m.call.invite").Content
-	offer := inv["offer"].(map[string]any)
-	if offer["type"] != "offer" || !strings.HasPrefix(offer["sdp"].(string), "v=0") {
-		t.Errorf("oferta inválida: %v", offer)
-	}
-	if hs.find("m.call.hangup").Content["call_id"] != inv["call_id"] {
-		t.Error("hangup com outro call_id")
-	}
-	if !rr.has("termux-sms-send -n +5571999990000") {
-		t.Errorf("sem SMS de reserva:\n%s", rr.joined())
+	if rr.has("termux-sms-send") {
+		t.Error("com internet a emergência não manda SMS")
 	}
 	if strings.Contains(rr.joined(), "192") {
 		t.Error("nunca ligar para o 192 no dia 1")
 	}
-	e := statusOf(m, 0)
-	if e.Level != "emergencia" || e.Status != "fallback_celular" {
+	if e := statusOf(m, 0); e.Level != "emergencia" || e.Status != "fallback_celular" {
 		t.Errorf("log = %+v", e)
 	}
 	if fi, err := os.Stat(m.logPath); err != nil || fi.Mode().Perm() != 0o600 {
@@ -226,44 +276,57 @@ func TestHelpEmergenciaMatrixChamadaSemRespostaUsaCelular(t *testing.T) {
 	}
 }
 
-func TestHelpEmergenciaSemMatrixVaiDiretoParaCelular(t *testing.T) {
-	hs := newFakeHS(t)
-	m, rr, _ := newTestHelp(t, hs, help.Config{RecipientPhone: "+5571999990000"})
-	hs.srv.Close() // sem internet
-
-	reply, _ := m.HandleUtterance(ctxWithAudio(), "estou passando mal")
-	if reply != "Já avisei seu filho." {
-		t.Fatalf("reply=%q", reply)
+func TestHelpSemInternetEnviaSMSELiga(t *testing.T) {
+	m, rr, _, tg := newTestHelp(t, nil, help.Config{RecipientPhone: phone})
+	tg.fail = true
+	m.HandleUtterance(ctxWithAudio(), "estou passando mal")
+	waitFor(t, "ligação", func() bool { return rr.has("termux-telephony-call " + phone) })
+	if !rr.has("termux-sms-send -n " + phone) {
+		t.Errorf("faltou o SMS:\n%s", rr.joined())
 	}
-	waitFor(t, "ligação", func() bool { return rr.has("termux-telephony-call +5571999990000") })
-	if !rr.has("termux-sms-send") {
-		t.Error("faltou o SMS")
+}
+
+func TestHelpSemInternetAjudaLigaNaHora(t *testing.T) {
+	m, rr, _, tg := newTestHelp(t, nil, help.Config{RecipientPhone: phone})
+	tg.fail = true
+	m.ajudaWait = time.Hour
+	m.HandleUtterance(ctxWithAudio(), "preciso de ajuda")
+	waitFor(t, "sms e ligação", func() bool { return rr.has("termux-sms-send") && rr.has("termux-telephony-call") })
+}
+
+func TestHelpRecadoSemInternetSoSMS(t *testing.T) {
+	m, rr, _, tg := newTestHelp(t, nil, help.Config{RecipientPhone: phone})
+	tg.fail = true
+	m.HandleUtterance(ctxWithAudio(), "fala com meu filho que estou com saudade")
+	m.HandleUtterance(ctxWithAudio(), "sim")
+	waitFor(t, "sms", func() bool { return rr.has("termux-sms-send") })
+	time.Sleep(100 * time.Millisecond)
+	if rr.has("termux-telephony-call") {
+		t.Error("recado não liga")
 	}
 }
 
 func TestHelpSemCanalNaoMente(t *testing.T) {
-	m, _, _ := newTestHelp(t, nil, help.Config{UserID: "x", Recipient: "@j:t"})
+	m, _, _, _ := newTestHelp(t, nil, help.Config{})
+	m.telegram = func(help.Config) (tgSender, int64) { return nil, 0 }
 	reply, handled := m.HandleUtterance(context.Background(), "socorro")
 	if !handled || !strings.HasPrefix(reply, "Não consegui avisar") {
 		t.Fatalf("reply=%q", reply)
 	}
 }
 
-func TestHelpRecadoConfirmaAntesDeEnviar(t *testing.T) {
-	hs := newFakeHS(t)
-	m, _, _ := newTestHelp(t, hs, help.Config{})
-
+func TestHelpRecadoConfirmaAntesDeEnviarESoTelegram(t *testing.T) {
+	m, rr, _, tg := newTestHelp(t, nil, help.Config{RecipientPhone: phone})
 	reply, _ := m.HandleUtterance(ctxWithAudio(), "fala com meu filho que estou com saudade")
 	if !strings.Contains(reply, "estou com saudade") || !strings.HasSuffix(reply, "Posso mandar?") {
 		t.Fatalf("reply=%q", reply)
 	}
-	if len(hs.types()) != 0 {
+	if tg.text() != "" {
 		t.Fatal("não pode enviar antes do sim")
 	}
 	if m.stayAwake() == 0 {
 		t.Error("o ouvido deve seguir aberto para o sim")
 	}
-	// eco comprido sem nova chamada é ignorado
 	if r, h := m.HandleUtterance(ctxWithAudio(), "vou mandar para o seu filho estou com saudade posso mandar"); !h || r != "" {
 		t.Errorf("eco deveria ser ignorado: %q %v", r, h)
 	}
@@ -271,25 +334,25 @@ func TestHelpRecadoConfirmaAntesDeEnviar(t *testing.T) {
 	if reply != "Pronto, avisei seu filho." {
 		t.Fatalf("reply=%q", reply)
 	}
-	waitFor(t, "recado no Matrix", func() bool { return strings.Join(hs.types(), ",") == "m.text,m.audio" })
-	if hs.find("m.call.invite") != nil {
-		t.Error("recado não chama")
-	}
-	if !strings.Contains(hs.find("m.room.message").Content["body"].(string), "RECADO") {
+	waitFor(t, "recado no Telegram", func() bool { return tg.has("voice:") })
+	time.Sleep(100 * time.Millisecond)
+	if !strings.Contains(tg.text(), "RECADO") {
 		t.Error("nível RECADO ausente")
+	}
+	if rr.has("termux-") {
+		t.Errorf("recado só Telegram:\n%s", rr.joined())
 	}
 }
 
 func TestHelpRecadoCancela(t *testing.T) {
-	hs := newFakeHS(t)
-	m, _, _ := newTestHelp(t, hs, help.Config{})
+	m, _, _, tg := newTestHelp(t, nil, help.Config{})
 	m.HandleUtterance(ctxWithAudio(), "manda um recado pro Júnior que comprei pão")
 	reply, _ := m.HandleUtterance(ctxWithAudio(), "não, deixa")
 	if reply != "Tudo bem, não mandei." {
 		t.Fatalf("reply=%q", reply)
 	}
 	time.Sleep(100 * time.Millisecond)
-	if len(hs.types()) != 0 {
+	if tg.text() != "" {
 		t.Fatal("cancelado não pode enviar")
 	}
 	if e := statusOf(m, 0); e.Status != "cancelado" {
@@ -301,78 +364,118 @@ func TestHelpRecadoCancela(t *testing.T) {
 }
 
 func TestHelpConversaNormalSegueParaAgente(t *testing.T) {
-	m, _, _ := newTestHelp(t, nil, help.Config{})
+	m, _, _, _ := newTestHelp(t, nil, help.Config{})
 	if _, handled := m.HandleUtterance(context.Background(), "que horas são"); handled {
 		t.Fatal("conversa normal deve ir ao agente")
 	}
 }
 
-func TestHelpAjudaRespondidaNaoChama(t *testing.T) {
-	hs := newFakeHS(t)
-	m, rr, _ := newTestHelp(t, hs, help.Config{RecipientPhone: "+55"})
-	m.ajudaWait = 400 * time.Millisecond
-	reply, _ := m.HandleUtterance(ctxWithAudio(), "preciso de ajuda")
-	if reply != "Já avisei seu filho." {
-		t.Fatal(reply)
-	}
+func tgText(from int64, text string) *telegram.TGMessage {
+	return &telegram.TGMessage{From: telegram.TGUser{ID: from}, Text: text}
+}
+
+func TestHelpAjudaRespondidaPorTextoNaoLiga(t *testing.T) {
+	m, rr, sd, _ := newTestHelp(t, nil, help.Config{RecipientPhone: phone})
+	m.ajudaWait = 500 * time.Millisecond
+	m.HandleUtterance(ctxWithAudio(), "preciso de ajuda")
 	waitFor(t, "aguardando", func() bool { return statusOf(m, 0).Status == "aguardando_resposta" })
-	m.onEvent(help.Event{ID: "$r1", Type: "m.room.message", Sender: "@junior:test", MsgType: "m.text", Body: "Já estou indo", TS: time.Now().UnixMilli()})
+	if !m.onTelegram(tgText(jrChat, "Já estou indo")) {
+		t.Fatal("resposta com pedido aberto deve ser tratada")
+	}
 	waitFor(t, "respondido", func() bool { return statusOf(m, 0).Status == "respondido" })
-	time.Sleep(600 * time.Millisecond)
-	if hs.find("m.call.invite") != nil || rr.has("termux-telephony-call") {
-		t.Fatal("respondida: não deve chamar")
+	waitFor(t, "fala", func() bool { return len(said1(sd)) == 1 })
+	if got := said1(sd)[0]; got != "Recado do Júnior: Já estou indo" {
+		t.Errorf("fala = %q", got)
 	}
-}
-
-func TestHelpAjudaSemRespostaChama(t *testing.T) {
-	hs := newFakeHS(t)
-	m, rr, _ := newTestHelp(t, hs, help.Config{RecipientPhone: "+55"})
-	m.HandleUtterance(ctxWithAudio(), "me liga")
-	waitFor(t, "chamada", func() bool { return hs.find("m.call.invite") != nil })
-	waitFor(t, "celular", func() bool { return rr.has("termux-telephony-call +55") })
-}
-
-func TestHelpChamadaAtendidaNaoUsaCelular(t *testing.T) {
-	hs := newFakeHS(t)
-	m, rr, _ := newTestHelp(t, hs, help.Config{RecipientPhone: "+55"})
-	m.callWait = 600 * time.Millisecond
-	m.HandleUtterance(ctxWithAudio(), "dor no peito")
-	waitFor(t, "chamada", func() bool { return hs.find("m.call.invite") != nil })
-	callID := hs.find("m.call.invite").Content["call_id"].(string)
-	m.onEvent(help.Event{ID: "$a1", Type: "m.call.answer", Sender: "@junior:test", CallID: callID})
-	waitFor(t, "atendida", func() bool { return statusOf(m, 0).Status == "chamada_atendida" })
+	if sd.bips != 1 {
+		t.Errorf("bipes = %d", sd.bips)
+	}
 	time.Sleep(700 * time.Millisecond)
-	if rr.has("termux-telephony-call") || hs.find("m.call.hangup") != nil {
-		t.Fatal("atendida: sem reserva nem hangup")
+	if rr.has("termux-telephony-call") {
+		t.Fatal("respondida: não deve ligar")
+	}
+	if e := statusOf(m, 0); e.Reply != "Já estou indo" || e.AckedAt == "" {
+		t.Errorf("log = %+v", e)
 	}
 }
 
-func TestHelpRespostaDoJuniorEhLidaUmaVez(t *testing.T) {
-	m, _, sd := newTestHelp(t, nil, help.Config{})
-	m.reload()
-	ev := help.Event{ID: "$x", Type: "m.room.message", Sender: "@junior:test", MsgType: "m.text", Body: "Estou chegando", TS: time.Now().UnixMilli()}
-	m.onEvent(ev)
-	m.onEvent(ev) // mesmo evento (sync repetido)
-	m.onEvent(help.Event{ID: "$y", Type: "m.room.message", Sender: "@outro:test", MsgType: "m.text", Body: "intruso", TS: time.Now().UnixMilli()})
-	waitFor(t, "fala", func() bool { sd.mu.Lock(); defer sd.mu.Unlock(); return len(sd.list) >= 1 })
-	time.Sleep(100 * time.Millisecond)
-	sd.mu.Lock()
-	defer sd.mu.Unlock()
-	if len(sd.list) != 1 || sd.list[0] != "Recado do Júnior: Estou chegando" || sd.bips != 1 {
-		t.Errorf("falas=%v bipes=%d", sd.list, sd.bips)
+func TestHelpAjudaRespondidaPorAudioTranscreveELe(t *testing.T) {
+	m, rr, sd, tg := newTestHelp(t, nil, help.Config{RecipientPhone: phone})
+	m.ajudaWait = 500 * time.Millisecond
+	tg.files["f1"] = []byte("AUDIO")
+	m.HandleUtterance(ctxWithAudio(), "me liga")
+	waitFor(t, "aguardando", func() bool { return statusOf(m, 0).Status == "aguardando_resposta" })
+	if !m.onTelegram(&telegram.TGMessage{From: telegram.TGUser{ID: jrChat}, Voice: &telegram.TGFile{FileID: "f1"}}) {
+		t.Fatal("áudio com pedido aberto deve ser tratado")
+	}
+	waitFor(t, "fala", func() bool { return len(said1(sd)) == 1 })
+	if got := said1(sd)[0]; got != "Recado do Júnior: transcrição de AUDIO" {
+		t.Errorf("fala = %q", got)
+	}
+	time.Sleep(700 * time.Millisecond)
+	if rr.has("termux-telephony-call") {
+		t.Fatal("áudio também cancela a escalada")
+	}
+	if e := statusOf(m, 0); e.Reply != "transcrição de AUDIO" {
+		t.Errorf("log reply = %q", e.Reply)
+	}
+}
+
+func TestHelpAjudaSemRespostaLiga(t *testing.T) {
+	m, rr, _, tg := newTestHelp(t, nil, help.Config{RecipientPhone: phone})
+	m.HandleUtterance(ctxWithAudio(), "me liga")
+	waitFor(t, "ligação", func() bool { return rr.has("termux-telephony-call " + phone) })
+	if tg.text() == "" || rr.has("termux-sms-send") {
+		t.Errorf("ajuda: Telegram antes, sem SMS (%v)", tg.ops)
+	}
+}
+
+func TestHelpRespostaSemPedidoAbertoNaoEhTratada(t *testing.T) {
+	m, _, sd, _ := newTestHelp(t, nil, help.Config{})
+	if m.onTelegram(tgText(jrChat, "oi")) {
+		t.Fatal("sem pedido aberto o bot segue como sempre")
+	}
+	if len(said1(sd)) != 0 {
+		t.Error("não deve falar")
+	}
+}
+
+func TestHelpRespostaIgnoraComandoEOutroUsuario(t *testing.T) {
+	m, _, sd, _ := newTestHelp(t, nil, help.Config{})
+	m.HandleUtterance(ctxWithAudio(), "socorro")
+	waitFor(t, "enviado", func() bool { return statusOf(m, 0).Status != "" })
+	if m.onTelegram(tgText(jrChat, "/fale oi")) {
+		t.Error("comando /fale segue como está")
+	}
+	if m.onTelegram(tgText(123, "intruso")) {
+		t.Error("outro usuário não vale")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if len(said1(sd)) != 0 {
+		t.Error("não deve falar")
+	}
+}
+
+func TestHelpPedidoAntigoNaoEstaAberto(t *testing.T) {
+	m, _, _, _ := newTestHelp(t, nil, help.Config{})
+	m.updateLog(func(es []HelpLogEntry) []HelpLogEntry {
+		return append(es, HelpLogEntry{ID: "x", Level: "recado", Status: "enviado",
+			SentAt: time.Now().Add(-time.Hour).Format(time.RFC3339)})
+	})
+	if m.openRequest() {
+		t.Error("pedido de 1 hora atrás não está aberto")
 	}
 }
 
 func TestHelpPedidoRepetidoEm2MinutosNaoDuplica(t *testing.T) {
-	hs := newFakeHS(t)
-	m, _, _ := newTestHelp(t, hs, help.Config{})
+	m, _, _, tg := newTestHelp(t, nil, help.Config{})
 	m.HandleUtterance(ctxWithAudio(), "Socorro")
 	m.HandleUtterance(ctxWithAudio(), "socorro!")
-	waitFor(t, "texto", func() bool { return len(hs.types()) >= 2 })
+	waitFor(t, "texto", func() bool { return tg.text() != "" })
 	time.Sleep(100 * time.Millisecond)
 	n := 0
-	for _, ty := range hs.types() {
-		if ty == "m.text" {
+	for _, o := range tg.ops {
+		if strings.HasPrefix(o, "msg:") {
 			n++
 		}
 	}
@@ -384,20 +487,43 @@ func TestHelpPedidoRepetidoEm2MinutosNaoDuplica(t *testing.T) {
 	}
 }
 
-func TestMatrixConfigPermissao600EToken(t *testing.T) {
-	dir := t.TempDir()
+func TestHelpMatrixOpcionalAlemDoTelegram(t *testing.T) {
 	hs := newFakeHS(t)
-	_ = hs
-	path := filepath.Join(dir, "matrix.json")
-	if err := help.SaveConfig(path, help.Config{Homeserver: "https://x", UserID: "@a:x", Password: "p", Recipient: "@b:y"}); err != nil {
-		t.Fatal(err)
+	m, _, _, tg := newTestHelp(t, hs, help.Config{RecipientPhone: phone})
+	m.HandleUtterance(ctxWithAudio(), "fala com meu filho que cheguei")
+	m.HandleUtterance(ctxWithAudio(), "sim")
+	waitFor(t, "matrix", func() bool { return strings.Join(hs.types(), ",") == "m.text,m.audio" })
+	if !tg.has("msg:") {
+		t.Error("Telegram também deve receber")
 	}
-	fi, _ := os.Stat(path)
-	if fi.Mode().Perm() != 0o600 {
-		t.Errorf("perm = %v", fi.Mode().Perm())
+}
+
+func TestHelpTelefoneVemDoHelpJSON(t *testing.T) {
+	m, _, _, _ := newTestHelp(t, nil, help.Config{RecipientPhone: phone, AjudaEscalateSec: 30})
+	cfg := m.reload()
+	if cfg.RecipientPhone != phone || m.ajudaEscalate(cfg) != 150*time.Millisecond {
+		t.Fatalf("cfg = %+v", cfg)
 	}
-	c, err := help.LoadConfig(path)
-	if err != nil || c.Emergency192 {
-		t.Fatalf("%v %+v", err, c)
+	m.ajudaWait = 0
+	if got := m.ajudaEscalate(cfg); got != 30*time.Second {
+		t.Errorf("escalada = %v", got)
+	}
+	if fi, _ := os.Stat(m.helpPath); fi.Mode().Perm() != 0o600 {
+		t.Errorf("help.json deve ter 600: %v", fi.Mode())
+	}
+}
+
+func TestHelpTestEndpointRecadoSoTelegram(t *testing.T) {
+	m, rr, _, tg := newTestHelp(t, nil, help.Config{RecipientPhone: phone})
+	req := httptest.NewRequest("POST", "/help/test", nil)
+	w := httptest.NewRecorder()
+	m.handleTest(w, req)
+	if !strings.Contains(w.Body.String(), `"ok":true`) {
+		t.Fatalf("resp = %s", w.Body.String())
+	}
+	waitFor(t, "telegram", func() bool { return tg.has("msg:") })
+	time.Sleep(100 * time.Millisecond)
+	if rr.has("termux-") {
+		t.Error("teste de recado só Telegram")
 	}
 }

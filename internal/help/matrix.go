@@ -28,8 +28,10 @@ type Config struct {
 
 	// Destinatário (Júnior).
 	Recipient string `json:"recipient"` // @evandrojr-...:gitter.im
-	// Reserva sem Matrix: ligação e SMS para este número (não há padrão).
+	// Ligação e SMS do celular para este número (help.json; não há padrão).
 	RecipientPhone string `json:"recipient_phone,omitempty"`
+	// Chat do Telegram do Júnior; vazio = primeiro de allowed_users do telegram.json.
+	TelegramChatID int64 `json:"telegram_chat_id,omitempty"`
 
 	DeviceName string `json:"device_name,omitempty"` // "A56 da dona Zete"
 

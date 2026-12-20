@@ -1,20 +1,22 @@
 package server
 
-// Pedido de ajuda da dona Zete ao filho (Júnior) pelo Matrix/Element.
+// Pedido de ajuda da dona Zete ao filho (Júnior): Telegram mais a ligação
+// comum do celular dela. Matrix é opcional.
 //
 // Fluxo determinístico, sem LLM decidindo emergência:
 //
 //	"Oi Eva" + gatilho -> help.Classify (palavras-chave)
-//	RECADO     -> repete em voz alta, envia só após "sim"/"pode mandar"
-//	AJUDA      -> envia na hora; sem resposta em 5 min, chama
-//	EMERGÊNCIA -> envia na hora e chama (m.call.invite)
-//	chamada sem resposta em 60 s -> m.call.hangup + ligação e SMS do celular
+//	RECADO     -> repete em voz alta, envia só após "sim"/"pode mandar"; só Telegram
+//	AJUDA      -> Telegram na hora; sem resposta em 5 min, liga
+//	EMERGÊNCIA -> Telegram na hora e, em seguida, liga
+//	sem internet (Telegram e Matrix falharam) -> SMS; AJUDA e EMERGÊNCIA também ligam
 //
-// Sem Matrix (ou sem internet) o caminho de emergência vai direto para a
-// ligação e o SMS do celular (termux-telephony-call / termux-sms-send).
-// O 192 NÃO é acionado no dia 1 (campo emergency_192 reservado, ignorado).
+// A resposta do Júnior no Telegram (texto ou áudio) enquanto há pedido aberto
+// é lida em voz alta e cancela a escalada. O 192 NÃO é acionado no dia 1.
 //
-// Configuração: ~/.eva/matrix.json (600). Log: ~/.eva/help_log.json.
+// Configuração: ~/.eva/help.json (600): recipient_phone, tempos, aparelho.
+// Telegram: ~/.eva/telegram.json. Matrix opcional: ~/.eva/matrix.json.
+// Log: ~/.eva/help_log.json.
 
 import (
 	"context"
@@ -31,6 +33,7 @@ import (
 	"time"
 
 	"github.com/eva/agent/internal/help"
+	"github.com/eva/agent/internal/telegram"
 	"github.com/evandrojr/vox/listener"
 )
 
@@ -76,8 +79,7 @@ type helpManager struct {
 	client  *help.Client
 	pending *pendingRecado
 	recent  map[string]time.Time
-	acks    map[string]chan string // id -> canal fechado/preenchido no ack ("respondido"|"atendida"|"recusada")
-	callIDs map[string]string      // call_id -> id do pedido
+	acks    map[string]chan string // id -> canal preenchido quando o Júnior responde
 	seen    map[string]bool        // event_ids já tratados
 	lastWak time.Time
 
@@ -91,8 +93,15 @@ type helpManager struct {
 	beep       func()
 	has        func(string) bool
 	logPath    string
-	cfgPath    string
+	cfgPath    string // matrix.json (opcional)
+	helpPath   string // help.json
 	statePath  string
+	warnedPerm bool
+
+	// Telegram: devolve o remetente e o chat do Júnior (nil se não configurado).
+	telegram   func(cfg help.Config) (tgSender, int64)
+	encodeOgg  func(pcm []int16, rate int) ([]byte, error)
+	transcribe func(ogg []byte) (string, error)
 	ajudaWait  time.Duration // 0 = config/padrão
 	callWait   time.Duration
 	dedupeWait time.Duration
@@ -103,18 +112,21 @@ var theHelp = newHelpManager()
 func newHelpManager() *helpManager {
 	home, _ := os.UserHomeDir()
 	m := &helpManager{
-		recent:    map[string]time.Time{},
-		acks:      map[string]chan string{},
-		callIDs:   map[string]string{},
-		seen:      map[string]bool{},
-		now:       time.Now,
-		run:       helpRun,
-		speak:     helpSpeak,
-		beep:      helpBeep,
-		has:       hasCmd,
-		logPath:   filepath.Join(home, ".eva", "help_log.json"),
-		cfgPath:   help.ConfigPath(),
-		statePath: filepath.Join(home, ".eva", "matrix_state.json"),
+		recent:     map[string]time.Time{},
+		acks:       map[string]chan string{},
+		seen:       map[string]bool{},
+		now:        time.Now,
+		run:        helpRun,
+		speak:      helpSpeak,
+		beep:       helpBeep,
+		has:        hasCmd,
+		logPath:    filepath.Join(home, ".eva", "help_log.json"),
+		cfgPath:    help.ConfigPath(),
+		helpPath:   help.HelpConfigPath(),
+		telegram:   defaultTelegramSender,
+		encodeOgg:  encodeOggOpus,
+		transcribe: transcribeOgg,
+		statePath:  filepath.Join(home, ".eva", "matrix_state.json"),
 	}
 	return m
 }
@@ -129,24 +141,37 @@ func helpRun(timeout time.Duration, name string, args ...string) ([]byte, error)
 
 // ── Configuração ────────────────────────────────────────────────────────────
 
-// reload relê o matrix.json e recria o cliente se mudou.
+// reload relê help.json e, se existir, matrix.json (opcional), e recria o
+// cliente Matrix se mudou.
 func (m *helpManager) reload() help.Config {
-	cfg, err := help.LoadConfig(m.cfgPath)
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	mcfg, err := help.LoadConfig(m.cfgPath)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			log.Printf("[HELP] %v", err)
 		}
-		m.cfg, m.client = help.Config{}, nil
-		return m.cfg
+		mcfg = help.Config{}
+	}
+	cfg := mcfg
+	if hc, herr := help.LoadConfig(m.helpPath); herr == nil {
+		cfg = help.Overlay(mcfg, hc)
+	} else if !os.IsNotExist(herr) {
+		log.Printf("[HELP] %v", herr)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.warnedPerm && help.LoosePerm(m.helpPath) {
+		m.warnedPerm = true
+		log.Printf("[HELP] %s deveria ter permissão 600", m.helpPath)
 	}
 	if cfg.Emergency192 {
 		log.Printf("[HELP] emergency_192=true ignorado: o dia 1 não liga para o 192")
 	}
-	if m.client == nil || !reflect.DeepEqual(cfg, m.cfg) {
-		// O token obtido por senha é gravado de volta pelo cliente; relido aqui.
-		m.client = help.NewClient(cfg, m.cfgPath, m.statePath)
+	switch {
+	case !mcfg.MatrixReady():
+		m.client = nil
+	case m.client == nil || !reflect.DeepEqual(cfg, m.cfg):
+		// O token obtido por senha é gravado de volta pelo cliente em matrix.json.
+		m.client = help.NewClient(mcfg, m.cfgPath, m.statePath)
 	}
 	m.cfg = cfg
 	return cfg
@@ -179,8 +204,14 @@ func (m *helpManager) dedupe(c help.Config) time.Duration {
 }
 
 // canNotify diz se existe algum canal para avisar o filho.
-func canNotify(c help.Config) bool {
-	return c.MatrixReady() || (!c.Disabled && c.RecipientPhone != "")
+func (m *helpManager) canNotify(c help.Config) bool {
+	if c.Disabled {
+		return false
+	}
+	if sd, _ := m.telegram(c); sd != nil {
+		return true
+	}
+	return c.MatrixReady() || c.RecipientPhone != ""
 }
 
 // ── Log ─────────────────────────────────────────────────────────────────────
@@ -289,7 +320,7 @@ func (m *helpManager) HandleUtterance(ctx context.Context, text string) (reply s
 		switch help.ParseConfirm(text) {
 		case help.ConfirmYes:
 			m.clearPending()
-			if !canNotify(cfg) {
+			if !m.canNotify(cfg) {
 				return "Não consegui avisar seu filho. Ligue para ele.", true
 			}
 			m.submit(help.LevelRecado, p.text, p.pcm, p.rate)
@@ -315,7 +346,7 @@ func (m *helpManager) HandleUtterance(ctx context.Context, text string) (reply s
 		if res.Message == "" {
 			return "Não entendi o recado. Diga de novo: Oi Eva, fala com meu filho, e o recado.", true
 		}
-		if !canNotify(cfg) {
+		if !m.canNotify(cfg) {
 			return "Não consegui avisar seu filho. Ligue para ele.", true
 		}
 		m.mu.Lock()
@@ -323,7 +354,7 @@ func (m *helpManager) HandleUtterance(ctx context.Context, text string) (reply s
 		m.mu.Unlock()
 		return "Vou mandar para o seu filho: " + res.Message + ". Posso mandar?", true
 	default:
-		if !canNotify(cfg) {
+		if !m.canNotify(cfg) {
 			return "Não consegui avisar seu filho. Ligue para ele ou para o um nove dois.", true
 		}
 		m.submit(res.Level, text, pcm, rate)
@@ -352,14 +383,14 @@ func (m *helpManager) newID() string {
 // ── Envio ───────────────────────────────────────────────────────────────────
 
 // submit registra e dispara a entrega em segundo plano.
-func (m *helpManager) submit(level help.Level, transcript string, pcm []int16, rate int) {
+func (m *helpManager) submit(level help.Level, transcript string, pcm []int16, rate int, noDedupe ...bool) string {
 	cfg := m.reload()
 	key := string(level) + "|" + help.Normalize(transcript)
 	now := m.now()
 
 	m.mu.Lock()
 	dup := false
-	if t, ok := m.recent[key]; ok && now.Sub(t) < m.dedupe(cfg) {
+	if t, ok := m.recent[key]; ok && now.Sub(t) < m.dedupe(cfg) && len(noDedupe) == 0 {
 		dup = true
 	} else {
 		m.recent[key] = now
@@ -381,7 +412,7 @@ func (m *helpManager) submit(level help.Level, transcript string, pcm []int16, r
 		e.Status = "duplicado"
 		e.Events = []string{"mesmo pedido em menos de " + m.dedupe(cfg).String() + ": não reenviado"}
 		m.updateLog(func(es []HelpLogEntry) []HelpLogEntry { return append(es, e) })
-		return
+		return id
 	}
 	m.updateLog(func(es []HelpLogEntry) []HelpLogEntry { return append(es, e) })
 	ack := make(chan string, 1)
@@ -389,6 +420,7 @@ func (m *helpManager) submit(level help.Level, transcript string, pcm []int16, r
 	m.acks[id] = ack
 	m.mu.Unlock()
 	go m.deliver(e, level, pcm, rate, ack)
+	return id
 }
 
 func originName(c help.Config) string {
@@ -440,7 +472,7 @@ func helpMessageText(e HelpLogEntry, at time.Time) string {
 		"Hora: " + at.Format("02/01/2006 15:04:05"),
 		"Bateria: " + e.Battery,
 		"Aparelho: " + e.Origin,
-		"Para responder, escreva nesta sala: o EVA lê em voz alta para ela.",
+		"Para responder, escreva ou mande áudio para este bot: o EVA lê em voz alta para ela.",
 	}, "\n")
 }
 
@@ -455,163 +487,126 @@ func (m *helpManager) deliver(e HelpLogEntry, level help.Level, pcm []int16, rat
 	sentAt, _ := time.Parse(time.RFC3339, e.SentAt)
 	text := helpMessageText(e, sentAt)
 
-	// 1. Mensagem (e áudio) no Matrix. Na emergência, espera pouco: sem
-	// internet o celular entra logo em ação.
-	matrixOK := false
-	var room string
-	if cfg.MatrixReady() && cl != nil {
-		limit := 30 * time.Second
-		if level == help.LevelEmergency {
-			limit = 10 * time.Second
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), limit)
-		r, err := cl.RoomID(ctx)
-		if err == nil {
-			_, err = cl.SendText(ctx, r, text)
-		}
-		cancel()
-		if err != nil {
-			m.event(e.ID, "", "Matrix: texto falhou: "+err.Error())
-		} else {
-			matrixOK, room = true, r
-			m.event(e.ID, "enviado", "Matrix: texto enviado")
-		}
-		if matrixOK && len(pcm) > 0 {
-			actx, acancel := context.WithTimeout(context.Background(), 60*time.Second)
-			wav := help.PCMToWAV(pcm, rate)
-			_, aerr := cl.SendAudio(actx, r, "pedido-"+e.ID+".wav", "audio/wav", wav, help.PCMDuration(pcm, rate))
-			acancel()
-			if aerr != nil {
-				m.event(e.ID, "", "Matrix: áudio falhou: "+aerr.Error())
-			} else {
-				m.event(e.ID, "", "Matrix: áudio enviado")
-			}
-		}
-	} else {
-		m.event(e.ID, "", "Matrix não configurado")
-	}
+	// 1. Mensagem e áudio: Telegram e, se configurado, Matrix.
+	tgOK := m.sendTelegram(cfg, e, text, pcm, rate)
+	matrixOK := m.sendMatrix(cfg, cl, e, level, text, pcm, rate)
+	delivered := tgOK || matrixOK
 
-	// 2. Reserva imediata quando o Matrix não entregou.
+	// 2. Sem internet: SMS; AJUDA e EMERGÊNCIA também ligam. O RECADO nunca toca.
+	if !delivered {
+		m.phoneFallback(cfg, e, true, level != help.LevelRecado)
+		return
+	}
 	switch level {
+	case help.LevelRecado:
+		return
 	case help.LevelEmergency:
-		if !matrixOK {
-			m.phoneFallback(cfg, e, true)
-			return
-		}
-	case help.LevelAjuda, help.LevelRecado:
-		if !matrixOK {
-			m.phoneFallback(cfg, e, false) // só SMS
-		}
-	}
-	if level == help.LevelRecado {
+		m.phoneFallback(cfg, e, false, true)
 		return
 	}
 
-	// 3. AJUDA espera a resposta antes de chamar.
-	if level == help.LevelAjuda {
-		wait := m.ajudaEscalate(cfg)
-		m.patch(e.ID, func(x *HelpLogEntry) {
-			x.Status = "aguardando_resposta"
-			x.EscalateAt = m.now().Add(wait).Format(time.RFC3339)
-		})
-		select {
-		case how := <-ack:
-			m.event(e.ID, "respondido", "Júnior respondeu ("+how+")")
-			return
-		case <-time.After(wait):
-			m.event(e.ID, "", "sem resposta em "+wait.String()+": chamando")
-		}
-	}
-
-	// 4. Chamada 1:1 pelo Element; sem Matrix, direto o telefone.
-	m.callStage(cfg, cl, room, matrixOK, e, ack)
-}
-
-// callStage toca o Element e, sem atendimento no prazo, usa o celular.
-func (m *helpManager) callStage(cfg help.Config, cl *help.Client, room string, matrixOK bool, e HelpLogEntry, ack chan string) {
-	if !matrixOK || cl == nil {
-		if room == "" && cfg.MatrixReady() && cl != nil {
-			// Ajuda: o Matrix pode ter voltado depois do primeiro envio.
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			r, err := cl.RoomID(ctx)
-			cancel()
-			if err == nil {
-				room, matrixOK = r, true
-			}
-		}
-		if !matrixOK {
-			m.phoneFallback(cfg, e, true)
-			return
-		}
-	}
-	timeout := m.callTimeout(cfg)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	callID, err := cl.CallInvite(ctx, room, timeout)
-	cancel()
-	if err != nil {
-		m.event(e.ID, "", "Matrix: chamada falhou: "+err.Error())
-		m.phoneFallback(cfg, e, true)
-		return
-	}
-	m.mu.Lock()
-	m.callIDs[callID] = e.ID
-	m.mu.Unlock()
-	defer func() {
-		m.mu.Lock()
-		delete(m.callIDs, callID)
-		m.mu.Unlock()
-	}()
-	m.patch(e.ID, func(x *HelpLogEntry) { x.CallID = callID })
-	m.event(e.ID, "aguardando_resposta", "Matrix: chamada tocando ("+callID+")")
-
+	// 3. AJUDA espera a resposta antes de ligar.
+	wait := m.ajudaEscalate(cfg)
+	m.patch(e.ID, func(x *HelpLogEntry) {
+		x.Status = "aguardando_resposta"
+		x.EscalateAt = m.now().Add(wait).Format(time.RFC3339)
+	})
 	select {
 	case how := <-ack:
-		switch how {
-		case "recusada":
-			m.event(e.ID, "", "chamada recusada pelo Júnior: usando o celular")
-			m.hangup(cl, room, callID, e.ID, "user_busy")
-			m.phoneFallback(cfg, e, true)
-		case "atendida":
-			m.event(e.ID, "chamada_atendida", "Júnior atendeu a chamada")
-		default:
-			m.event(e.ID, "respondido", "Júnior respondeu por mensagem")
-			m.hangup(cl, room, callID, e.ID, "user_hangup")
+		m.event(e.ID, "respondido", "Júnior respondeu ("+how+")")
+	case <-time.After(wait):
+		m.event(e.ID, "", "sem resposta em "+wait.String()+": ligando")
+		m.phoneFallback(cfg, e, false, true)
+	}
+}
+
+// sendTelegram manda o texto e o áudio dela. true se o texto chegou.
+func (m *helpManager) sendTelegram(cfg help.Config, e HelpLogEntry, text string, pcm []int16, rate int) bool {
+	sd, chat := m.telegram(cfg)
+	if sd == nil {
+		m.event(e.ID, "", "Telegram não configurado")
+		return false
+	}
+	if err := sd.SendMessage(chat, text); err != nil {
+		m.event(e.ID, "", "Telegram: texto falhou: "+err.Error())
+		return false
+	}
+	m.event(e.ID, "enviado", "Telegram: texto enviado")
+	if len(pcm) == 0 {
+		return true
+	}
+	dur := int(help.PCMDuration(pcm, rate).Round(time.Second) / time.Second)
+	ogg, err := m.encodeOgg(pcm, rate)
+	if err == nil {
+		err = sd.SendVoice(chat, "pedido-"+e.ID+".ogg", ogg, dur, "")
+		if err == nil {
+			m.event(e.ID, "", "Telegram: áudio enviado (voz)")
+			return true
 		}
-	case <-time.After(timeout):
-		m.event(e.ID, "", "chamada sem resposta em "+timeout.String())
-		m.hangup(cl, room, callID, e.ID, "invite_timeout")
-		m.phoneFallback(cfg, e, true)
-	}
-}
-
-func (m *helpManager) hangup(cl *help.Client, room, callID, id, reason string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := cl.CallHangup(ctx, room, callID, reason); err != nil {
-		m.event(id, "", "Matrix: hangup falhou: "+err.Error())
 	} else {
-		m.event(id, "", "Matrix: hangup enviado ("+reason+")")
+		m.event(e.ID, "", "Telegram: sem ogg/opus ("+err.Error()+"): enviando WAV")
 	}
+	if err2 := sd.SendDocument(chat, "pedido-"+e.ID+".wav", help.PCMToWAV(pcm, rate), "Áudio dela"); err2 != nil {
+		m.event(e.ID, "", "Telegram: áudio falhou: "+err2.Error())
+	} else {
+		m.event(e.ID, "", "Telegram: áudio enviado (arquivo WAV)")
+	}
+	return true
 }
 
-// phoneFallback usa a rede do celular: SMS com a transcrição e, se call,
-// a ligação. Nunca liga para o 192.
-func (m *helpManager) phoneFallback(cfg help.Config, e HelpLogEntry, call bool) {
+// sendMatrix é opcional: sem matrix.json pronto não faz nada e não é erro.
+func (m *helpManager) sendMatrix(cfg help.Config, cl *help.Client, e HelpLogEntry, level help.Level, text string, pcm []int16, rate int) bool {
+	if cl == nil || !cfg.MatrixReady() {
+		return false
+	}
+	limit := 30 * time.Second
+	if level == help.LevelEmergency {
+		limit = 10 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	r, err := cl.RoomID(ctx)
+	if err == nil {
+		_, err = cl.SendText(ctx, r, text)
+	}
+	cancel()
+	if err != nil {
+		m.event(e.ID, "", "Matrix: texto falhou: "+err.Error())
+		return false
+	}
+	m.event(e.ID, "enviado", "Matrix: texto enviado")
+	if len(pcm) > 0 {
+		actx, acancel := context.WithTimeout(context.Background(), 60*time.Second)
+		_, aerr := cl.SendAudio(actx, r, "pedido-"+e.ID+".wav", "audio/wav", help.PCMToWAV(pcm, rate), help.PCMDuration(pcm, rate))
+		acancel()
+		if aerr != nil {
+			m.event(e.ID, "", "Matrix: áudio falhou: "+aerr.Error())
+		} else {
+			m.event(e.ID, "", "Matrix: áudio enviado")
+		}
+	}
+	return true
+}
+
+// phoneFallback usa a rede do celular: SMS com a transcrição e/ou a ligação
+// comum. Nunca liga para o 192.
+func (m *helpManager) phoneFallback(cfg help.Config, e HelpLogEntry, sms, call bool) {
 	if cfg.RecipientPhone == "" {
-		m.event(e.ID, "falhou", "reserva do celular: recipient_phone não configurado")
+		m.event(e.ID, "falhou", "celular: recipient_phone não configurado em help.json")
 		return
 	}
-	sentAt, _ := time.Parse(time.RFC3339, e.SentAt)
-	sms := fmt.Sprintf("EVA %s da dona Zete (%s): %s. Bateria %s. Aparelho %s.",
-		help.Level(e.Level).Label(), sentAt.Format("15:04"), e.Transcript, e.Battery, e.Origin)
-	if m.has("termux-sms-send") {
-		if out, err := m.run(30*time.Second, "termux-sms-send", "-n", cfg.RecipientPhone, sms); err != nil {
-			m.event(e.ID, "", "SMS falhou: "+err.Error()+" "+strings.TrimSpace(string(out)))
+	if sms {
+		sentAt, _ := time.Parse(time.RFC3339, e.SentAt)
+		msg := fmt.Sprintf("EVA %s da dona Zete (%s): %s. Bateria %s. Aparelho %s.",
+			help.Level(e.Level).Label(), sentAt.Format("15:04"), e.Transcript, e.Battery, e.Origin)
+		if m.has("termux-sms-send") {
+			if out, err := m.run(30*time.Second, "termux-sms-send", "-n", cfg.RecipientPhone, msg); err != nil {
+				m.event(e.ID, "", "SMS falhou: "+err.Error()+" "+strings.TrimSpace(string(out)))
+			} else {
+				m.event(e.ID, "fallback_celular", "SMS enviado")
+			}
 		} else {
-			m.event(e.ID, "fallback_celular", "SMS enviado")
+			m.event(e.ID, "", "SMS indisponível (sem termux-sms-send)")
 		}
-	} else {
-		m.event(e.ID, "", "SMS indisponível (sem termux-sms-send)")
 	}
 	if call {
 		if m.has("termux-telephony-call") {
@@ -621,15 +616,101 @@ func (m *helpManager) phoneFallback(cfg help.Config, e HelpLogEntry, call bool) 
 				m.event(e.ID, "fallback_celular", "ligação feita")
 			}
 		} else {
-			m.event(e.ID, "", "ligação indisponível (sem termux-telephony-call)")
+			m.event(e.ID, "falhou", "ligação indisponível (sem termux-telephony-call)")
 		}
 	}
 }
 
 // ── Resposta do Júnior ──────────────────────────────────────────────────────
 
-// onEvent trata um evento da sala: texto lido em voz alta; atendimento ou
-// recusa da chamada.
+// openRequest diz se há pedido aberto: enviado há menos de helpMaxReplyAge.
+func (m *helpManager) openRequest() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.acks) > 0 {
+		return true
+	}
+	es := m.loadLogLocked()
+	for i := len(es) - 1; i >= 0; i-- {
+		e := es[i]
+		switch help.Level(e.Level) {
+		case help.LevelRecado, help.LevelAjuda, help.LevelEmergency:
+		default:
+			continue
+		}
+		if e.Status == "cancelado" || e.Status == "duplicado" {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339, e.SentAt); err == nil && m.now().Sub(t) < helpMaxReplyAge {
+			return true
+		}
+	}
+	return false
+}
+
+// onTelegram trata mensagem do Júnior no bot. true = tratada (não vai ao
+// agente). Só vale com pedido aberto; sem ele (ou comando /...) o bot segue
+// como sempre.
+func (m *helpManager) onTelegram(msg *telegram.TGMessage) bool {
+	cfg := m.reload()
+	if cfg.Disabled {
+		return false
+	}
+	_, chat := m.telegram(cfg)
+	if chat == 0 || msg.From.ID != chat {
+		return false
+	}
+	text := strings.TrimSpace(msg.Text)
+	if strings.HasPrefix(text, "/") {
+		return false
+	}
+	file := msg.Voice
+	if file == nil {
+		file = msg.Audio
+	}
+	if text == "" && file == nil {
+		return false
+	}
+	if !m.openRequest() {
+		return false
+	}
+	sd, _ := m.telegram(cfg)
+	if text != "" {
+		m.ackAll("telegram", text)
+		go m.speakReply(text)
+		return true
+	}
+	m.ackAll("telegram", "[áudio]")
+	go func() {
+		body := "ele mandou um áudio, mas não consegui entender."
+		if dl, ok := sd.(tgDownloader); ok {
+			if data, err := dl.DownloadFile(file.FileID); err != nil {
+				log.Printf("[HELP] baixar áudio do Júnior: %v", err)
+			} else if t, err := m.transcribe(data); err != nil || strings.TrimSpace(t) == "" {
+				log.Printf("[HELP] transcrever áudio do Júnior: %v", err)
+			} else {
+				body = strings.TrimSpace(t)
+				m.patchOpen(func(e *HelpLogEntry) { e.Reply = body })
+			}
+		}
+		m.speakReply(body)
+	}()
+	return true
+}
+
+// patchOpen aplica fn nos pedidos abertos mais recentes (resposta ainda sem texto).
+func (m *helpManager) patchOpen(fn func(*HelpLogEntry)) {
+	m.updateLog(func(es []HelpLogEntry) []HelpLogEntry {
+		for i := len(es) - 1; i >= 0; i-- {
+			if es[i].AckedAt != "" && es[i].Reply == "[áudio]" {
+				fn(&es[i])
+			}
+		}
+		return es
+	})
+}
+
+// onEvent trata um evento da sala Matrix (opcional): texto lido em voz alta.
 func (m *helpManager) onEvent(ev help.Event) {
 	cfg, _ := m.config()
 	if ev.Sender != cfg.Recipient {
@@ -646,43 +727,22 @@ func (m *helpManager) onEvent(ev help.Event) {
 	}
 	m.mu.Unlock()
 
-	switch ev.Type {
-	case "m.call.answer":
-		m.ackCall(ev.CallID, "atendida")
-	case "m.call.reject", "m.call.hangup":
-		m.ackCall(ev.CallID, "recusada")
-	case "m.room.message":
-		if ev.MsgType != "m.text" && ev.MsgType != "m.emote" {
-			return
-		}
-		body := strings.TrimSpace(ev.Body)
-		if body == "" {
-			return
-		}
-		if ev.TS > 0 && m.now().Sub(time.UnixMilli(ev.TS)) > helpMaxReplyAge {
-			log.Printf("[HELP] resposta antiga ignorada (%s)", body)
-			return
-		}
-		m.ackAll("mensagem", body)
-		go m.speakReply(body)
-	}
-}
-
-func (m *helpManager) ackCall(callID, how string) {
-	m.mu.Lock()
-	id := m.callIDs[callID]
-	ch := m.acks[id]
-	m.mu.Unlock()
-	if ch == nil {
+	if ev.Type != "m.room.message" || (ev.MsgType != "m.text" && ev.MsgType != "m.emote") {
 		return
 	}
-	select {
-	case ch <- how:
-	default:
+	body := strings.TrimSpace(ev.Body)
+	if body == "" {
+		return
 	}
+	if ev.TS > 0 && m.now().Sub(time.UnixMilli(ev.TS)) > helpMaxReplyAge {
+		log.Printf("[HELP] resposta antiga ignorada (%s)", body)
+		return
+	}
+	m.ackAll("mensagem", body)
+	go m.speakReply(body)
 }
 
-// ackAll confirma todos os pedidos em andamento (o Júnior respondeu).
+// ackAll confirma os pedidos abertos (o Júnior respondeu): cancela a escalada.
 func (m *helpManager) ackAll(how, reply string) {
 	m.mu.Lock()
 	chans := make(map[string]chan string, len(m.acks))
@@ -691,20 +751,35 @@ func (m *helpManager) ackAll(how, reply string) {
 	}
 	m.mu.Unlock()
 	at := m.now().Format(time.RFC3339)
-	for id, ch := range chans {
+	for _, ch := range chans {
 		select {
-		case ch <- "mensagem":
+		case ch <- how:
 		default:
 		}
-		m.patch(id, func(e *HelpLogEntry) { e.AckedAt = at; e.Reply = reply })
 	}
-	// Respostas sem pedido ativo também ficam registradas.
-	if len(chans) == 0 {
-		m.updateLog(func(es []HelpLogEntry) []HelpLogEntry {
-			return append(es, HelpLogEntry{ID: m.newID(), Level: "resposta", Transcript: reply,
-				SentAt: at, Status: "respondido", Reply: reply, AckedAt: at})
-		})
-	}
+	patched := len(chans) > 0
+	m.updateLog(func(es []HelpLogEntry) []HelpLogEntry {
+		for i := range es {
+			if _, in := chans[es[i].ID]; in {
+				es[i].AckedAt, es[i].Reply = at, reply
+			}
+		}
+		if patched {
+			return es
+		}
+		// Sem pedido em andamento (ex.: RECADO já entregue): marca o mais recente.
+		for i := len(es) - 1; i >= 0; i-- {
+			switch help.Level(es[i].Level) {
+			case help.LevelRecado, help.LevelAjuda, help.LevelEmergency:
+				if es[i].Status != "cancelado" && es[i].Status != "duplicado" && es[i].AckedAt == "" {
+					es[i].AckedAt, es[i].Reply = at, reply
+					return es
+				}
+			}
+		}
+		return append(es, HelpLogEntry{ID: m.newID(), Level: "resposta", Transcript: reply,
+			SentAt: at, Status: "respondido", Reply: reply, AckedAt: at})
+	})
 }
 
 func (m *helpManager) speakReply(body string) {
@@ -826,9 +901,9 @@ func (m *helpManager) resume() {
 			case how := <-ack:
 				m.event(e.ID, "respondido", "Júnior respondeu ("+how+")")
 			case <-time.After(wait):
-				c, cl := m.config()
-				m.event(e.ID, "", "retomada: sem resposta, chamando")
-				m.callStage(c, cl, "", false, e, ack)
+				c, _ := m.config()
+				m.event(e.ID, "", "retomada: sem resposta, ligando")
+				m.phoneFallback(c, e, false, true)
 			}
 		}(e)
 	}
@@ -851,45 +926,50 @@ func registerHelpHandlers() {
 	http.HandleFunc("/help/status", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		cfg := m.reload()
+		sd, chat := m.telegram(cfg)
 		m.mu.Lock()
 		listening := m.listenCancel != nil
 		m.mu.Unlock()
 		json.NewEncoder(w).Encode(map[string]any{
-			"config_present": cfg.Homeserver != "" || cfg.Recipient != "",
-			"matrix_ready":   cfg.MatrixReady(),
+			"telegram_ready": sd != nil && chat != 0,
 			"phone_set":      cfg.RecipientPhone != "",
+			"matrix_ready":   cfg.MatrixReady(),
 			"listening":      listening,
-			"recipient":      cfg.Recipient,
-			"homeserver":     cfg.Homeserver,
+			"ajuda_escalate": m.ajudaEscalate(cfg).String(),
+			"open_request":   m.openRequest(),
 			"emergency_192":  false,
 		})
 	})
-	// Teste de conexão: manda UMA mensagem de texto na sala. Não chama,
-	// não manda SMS, não liga.
-	http.HandleFunc("/help/test", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.Method != "POST" {
-			http.Error(w, "method not allowed", 405)
-			return
-		}
-		cfg := m.reload()
-		_, cl := m.config()
-		if !cfg.MatrixReady() || cl == nil {
-			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "matrix.json ausente ou incompleto"})
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-		defer cancel()
-		room, err := cl.RoomID(ctx)
-		if err == nil {
-			_, err = cl.SendText(ctx, room, "EVA: teste de conexão. Se você leu isto, o canal funciona. Responda aqui para ouvir a resposta no aparelho dela.")
-		}
-		if err != nil {
-			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
-			return
-		}
-		json.NewEncoder(w).Encode(map[string]any{"ok": true, "room_id": room})
-	})
+	// Teste do fluxo real: POST /help/test?level=recado|ajuda|emergencia
+	// (padrão: recado). Só o RECADO é seguro: AJUDA liga após a espera e
+	// EMERGÊNCIA liga na hora. Nunca chama o 192.
+	http.HandleFunc("/help/test", m.handleTest)
+}
+
+// handleTest: POST /help/test?level=... roda o fluxo real.
+func (m *helpManager) handleTest(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != "POST" {
+		http.Error(w, "method not allowed", 405)
+		return
+	}
+	cfg := m.reload()
+	level := help.Level(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("level"))))
+	if level == "" {
+		level = help.LevelRecado
+	}
+	switch level {
+	case help.LevelRecado, help.LevelAjuda, help.LevelEmergency:
+	default:
+		http.Error(w, "level deve ser recado, ajuda ou emergencia", 400)
+		return
+	}
+	if !m.canNotify(cfg) {
+		json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "sem canal: configure telegram.json e help.json"})
+		return
+	}
+	id := m.submit(level, "teste do EVA, pode ignorar", nil, 0, true)
+	json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": id, "level": string(level)})
 }
 
 // helpVoiceHook é chamado por handleVoiceUtterance.

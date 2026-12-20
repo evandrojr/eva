@@ -25,7 +25,7 @@ type Config struct {
 	Web                bool
 	Lan                bool
 	Port               string
-	HTTPS              bool // enable HTTPS with self-signed certificate
+	HTTPS              bool   // enable HTTPS with self-signed certificate
 	HTTPSPort          string // HTTPS port (default 11333)
 	Install            bool
 	Session            bool
