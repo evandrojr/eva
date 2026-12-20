@@ -233,13 +233,16 @@ func SynthesizeGoogleTTS(req TTSRequest) ([]byte, error) {
 // Caminhos do sidecar Piper. Os padrões apontam para a instalação da
 // Bonequinha (~/.local/share/bonequinha/python); startVoice pode
 // sobrescrevê-los via chaves voice_piper_* do ~/.eva/config.json.
+// Speed/pause padrão = a fala da Bonequinha (lenta e pausada, pedido
+// do usuário em 2026-12-19): speed <1 estica os fonemas via
+// length_scale do Piper; pause insere silêncio real entre frases.
 var (
 	piperMu     sync.Mutex
 	PiperPython string
 	PiperScript string
 	PiperModels string
-	PiperSpeed  = 0.9
-	PiperPause  = 0.4
+	PiperSpeed  = 0.85
+	PiperPause  = 0.5
 )
 
 // findPiper resolve os caminhos padrão do sidecar (python, script, modelos).

@@ -36,6 +36,8 @@ package server
 //	voice_piper_script       string (caminho do tts_sidecar.py)
 //	voice_piper_models       string (diretório dos modelos .onnx)
 //	voice_piper_voice        string ("dii")
+//	voice_piper_speed        float  (0.85 — fala lenta da Bonequinha)
+//	voice_piper_pause        float  (0.5 s de silêncio entre frases)
 
 import (
 	"context"
@@ -97,6 +99,8 @@ type voiceSettings struct {
 	PiperScript string
 	PiperModels string
 	PiperVoice  string
+	PiperSpeed  float64
+	PiperPause  float64
 }
 
 func defaultVoiceSettings() voiceSettings {
@@ -128,6 +132,8 @@ func defaultVoiceSettings() voiceSettings {
 		PlayArgs:         []string{"-"},
 		Volume:           1,
 		PiperVoice:       "dii",
+		PiperSpeed:       0.85, // fala lenta e pausada da Bonequinha
+		PiperPause:       0.5,
 	}
 }
 
@@ -208,6 +214,8 @@ func loadVoiceSettings() voiceSettings {
 	str("voice_piper_script", &s.PiperScript)
 	str("voice_piper_models", &s.PiperModels)
 	str("voice_piper_voice", &s.PiperVoice)
+	num("voice_piper_speed", &s.PiperSpeed)
+	num("voice_piper_pause", &s.PiperPause)
 
 	// Repassa os caminhos configurados para o provider Piper do tts.go.
 	if s.PiperPython != "" {
@@ -218,6 +226,12 @@ func loadVoiceSettings() voiceSettings {
 	}
 	if s.PiperModels != "" {
 		PiperModels = s.PiperModels
+	}
+	if s.PiperSpeed > 0 {
+		PiperSpeed = s.PiperSpeed
+	}
+	if s.PiperPause >= 0 {
+		PiperPause = s.PiperPause
 	}
 	return s
 }

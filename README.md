@@ -195,8 +195,10 @@ Configuração em `~/.eva/config.json` (chaves `voice_*`, todas opcionais):
 `voice_enabled` (padrão `true` — use `false` para desligar o ouvido),
 `voice_wake_word`, `voice_stt_binary`, `voice_stt_model`,
 `voice_capture_binary`, `voice_play_binary`, `voice_volume`,
-`voice_piper_voice` (`dii` ou `cadu`) etc. — a lista completa está em
-`internal/server/voice.go`.
+`voice_piper_voice` (`dii` ou `cadu`), `voice_piper_speed` (padrão 0.85)
+e `voice_piper_pause` (0.5 s) etc. — a lista completa está em
+`internal/server/voice.go`. A voz é a mesma da Bonequinha: Dii, fala
+lenta e pausada.
 
 ---
 
