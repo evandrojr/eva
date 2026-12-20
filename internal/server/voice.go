@@ -645,6 +645,7 @@ func speakVoice(text string, s voiceSettings) {
 	if p == nil {
 		return
 	}
+	ensureSpeakVolume(minSpeakVolume)
 	// Tom suave anunciando que a resposta vai ser falada (earcon).
 	playEarcon(s, earconWAV(660, 90, 0.3))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
