@@ -574,6 +574,7 @@ func runVoiceAgent(text string) string {
 		OnTelegramMsg:        telegramMsgFn(),
 		OnlyGoalOnAiGatiator: onlyGoalAi,
 	}
+	configureReminderAccess(&agCfg)
 
 	sessionMutex.Lock()
 	ag, ok := sessions[voiceSessionID]

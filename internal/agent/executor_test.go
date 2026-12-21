@@ -267,3 +267,41 @@ for i := 0; i < b.N; i++ {
 a.execBash("echo test")
 }
 }
+
+// --- reminders tool ---
+
+func TestHandleResponse_RemindersTool(t *testing.T) {
+	var got map[string]any
+	a := &Agent{cfg: Config{
+		RemindersTool: func(args map[string]any) (string, error) {
+			got = args
+			return "lembrete confirmado", nil
+		},
+	}}
+	resp := `{"choices":[{"message":{"tool_calls":[{"id":"call1","function":{"name":"reminders","arguments":"{\"action\":\"ack\",\"id\":\"mae-08h\"}"}}]}}]}`
+	hasMore, toolResult, err := a.handleResponse([]byte(resp), false, true)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !hasMore || toolResult != "lembrete confirmado" {
+		t.Fatalf("hasMore=%v toolResult=%q", hasMore, toolResult)
+	}
+	if got["action"] != "ack" || got["id"] != "mae-08h" {
+		t.Errorf("args recebidos: %#v", got)
+	}
+	if len(a.messages) == 0 || a.messages[len(a.messages)-1].ToolCallFunction != "reminders" {
+		t.Errorf("mensagem da ferramenta não registrada: %#v", a.messages)
+	}
+}
+
+func TestHandleResponse_RemindersToolNotConfigured(t *testing.T) {
+	a := &Agent{cfg: Config{}}
+	resp := `{"choices":[{"message":{"tool_calls":[{"id":"call1","function":{"name":"reminders","arguments":"{}"}}]}}]}`
+	_, toolResult, err := a.handleResponse([]byte(resp), false, true)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(toolResult, "not configured") {
+		t.Errorf("toolResult=%q", toolResult)
+	}
+}

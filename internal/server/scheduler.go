@@ -327,6 +327,7 @@ func (s *Scheduler) executeTask(task ScheduledTask) (string, error) {
 		MaxContextTokens: maxCtx,
 		OnTelegramMsg:    telegramMsgFn(),
 	}
+	configureReminderAccess(&agCfg)
 
 	if task.WorkspaceID != "" {
 		if ws, err := loadWorkspace(task.WorkspaceID); err == nil {

@@ -119,6 +119,11 @@ type Config struct {
 	// PlainTextOutput tells the model its answer goes to a channel that shows
 	// plain text only (Telegram): no HTML, no Markdown.
 	PlainTextOutput bool
+	// RemindersContext returns the current reminders summary appended to the
+	// system prompt (optional). Called on every Execute so it stays fresh.
+	RemindersContext func() string
+	// RemindersTool handles the "reminders" agent tool with decoded JSON args.
+	RemindersTool func(args map[string]any) (string, error)
 }
 
 // plainTextNotice is appended to the system prompt when PlainTextOutput is set.
@@ -357,6 +362,7 @@ Available tools:
 - websearch: Search the web. Firecrawl is the default engine (configure your API key in the Web UI for best results). Use "fresh": true for current/live results (news, weather, etc). When no Firecrawl key is configured, falls back to DuckDuckGo. Example: {"query": "...", "fresh": true}
 - webfetch: Fetch a URL. Example: {"url": "https://..."}
 - send_telegram: Send a message to your Telegram bot. The bot must be configured in the web interface. Example: {"message": "task completed"}
+- reminders: Consultar e confirmar os lembretes do agendador (remédios, horários, histórico). Actions: list, history, ack. Example: {"action": "list"} or {"action": "ack", "id": "mae-08h"}
 - execute: Run commands or manage files. Example: {"commands": [{"type": "bash", "command": "uname -a"}]}
 - browser_list_elements: List all interactive elements with CSS selectors. Call AFTER navigating to discover clickable elements.
 - browser_navigate: Navigate to a URL. Example: {"url":"https://example.com"}
@@ -463,6 +469,27 @@ var tools = []map[string]any{
 					"message": map[string]any{"type": "string", "description": "Message text to send"},
 				},
 				"required": []string{"message"},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "reminders",
+			"description": "Consultar os lembretes do agendador do EVA (remédios, compromissos): listar lembretes ativos e próximos horários, ver histórico recente e confirmar que um lembrete já foi tomado.",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{
+						"type":        "string",
+						"enum":        []string{"list", "history", "ack"},
+						"description": "list (padrão): lembretes cadastrados e próximos horários; history: envios/confirmações recentes; ack: marcar o lembrete id como já tomado",
+					},
+					"id": map[string]any{
+						"type":        "string",
+						"description": "ID do lembrete (ex.: mae-08h). Obrigatório para action=ack.",
+					},
+				},
 			},
 		},
 	},
@@ -915,6 +942,14 @@ func (a *Agent) Execute(task string, goalMode bool) error {
 	}
 
 	systemPrompt := buildSystemPrompt(pwd, usr.Username, shell, memory, a.cfg.WorkspaceEvaDir, goal)
+	if a.cfg.RemindersContext != nil {
+		if rem := strings.TrimSpace(a.cfg.RemindersContext()); rem != "" {
+			systemPrompt += "\n\n## Lembretes do agendador (dados atuais)\n" +
+				"Você tem acesso direto aos lembretes abaixo (remédios, horários, confirmações). " +
+				"Quando perguntarem sobre lembretes, remédios ou próximos horários, responda com base neles; " +
+				"não diga que não sabe. Para dados atualizados ou para confirmar que já tomou, use a ferramenta reminders.\n\n" + rem
+		}
+	}
 
 	logEva("USER", "goal=%v task=%s", goalMode, task)
 	a.messages = append(a.messages, Message{Role: "user", Content: task})
@@ -1183,6 +1218,38 @@ func (a *Agent) handleResponse(data []byte, interactive, autoConfirm bool) (bool
 				ToolCalls:          []ToolCall{{ID: toolCallID, Type: "function", Function: ToolFunction{Name: "send_telegram", Arguments: argsStr}}},
 				ToolCallID:         toolCallID,
 				ToolCallFunction:  "send_telegram",
+				ToolCallResult:    toolResult,
+			})
+			return true, toolResult, nil
+		}
+
+		if fnName == "reminders" {
+			var args map[string]any
+			switch arg := fn["arguments"].(type) {
+			case string:
+				json.Unmarshal([]byte(arg), &args)
+			case map[string]any:
+				args = arg
+			}
+			if args == nil {
+				args = map[string]any{}
+			}
+			toolResult := ""
+			if a.cfg.RemindersTool == nil {
+				toolResult = "Reminder access is not configured on this runtime."
+			} else if res, err := a.cfg.RemindersTool(args); err != nil {
+				toolResult = fmt.Sprintf("Error: %v", err)
+			} else {
+				toolResult = res
+			}
+			a.writeOutput("\033[36m%s\033[0m\n", toolResult)
+			toolCallID := tc0["id"].(string)
+			argsStr, _ := fn["arguments"].(string)
+			a.messages = append(a.messages, Message{
+				Role:               "assistant",
+				ToolCalls:          []ToolCall{{ID: toolCallID, Type: "function", Function: ToolFunction{Name: "reminders", Arguments: argsStr}}},
+				ToolCallID:         toolCallID,
+				ToolCallFunction:  "reminders",
 				ToolCallResult:    toolResult,
 			})
 			return true, toolResult, nil
