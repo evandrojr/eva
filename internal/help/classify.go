@@ -90,6 +90,7 @@ var ajudaPhrases = []string{
 // "que" inicial.
 var recadoPrefixes = []string{
 	"fala com meu filho", "fale com meu filho", "falar com meu filho",
+	"fala com o meu filho", "fale com o meu filho", "falar com o meu filho",
 	"fala pro meu filho", "fala para o meu filho", "fale pro meu filho", "fale para o meu filho",
 	"fala com o junior", "fale com o junior", "fala pro junior", "fale pro junior",
 	"fala para o junior", "fale para o junior",
@@ -153,7 +154,7 @@ func hasAccentedCai(text string) bool {
 
 // dropWake remove "oi eva" / "ei eva" / "eva" iniciais.
 func dropWake(w []string) []string {
-	if len(w) >= 2 && (w[0] == "oi" || w[0] == "ei" || w[0] == "ola") && w[1] == "eva" {
+	if len(w) >= 2 && (w[0] == "oi" || w[0] == "ei" || w[0] == "ola" || w[0] == "boa") && w[1] == "eva" {
 		return w[2:]
 	}
 	if len(w) >= 1 && w[0] == "eva" {
@@ -177,7 +178,7 @@ func matchRecado(text string) (Result, bool) {
 		o = append(o, strings.Trim(w, " "))
 		nw = append(nw, strings.Join(k, " "))
 	}
-	if len(nw) >= 2 && (nw[0] == "oi" || nw[0] == "ei" || nw[0] == "ola") && nw[1] == "eva" {
+	if len(nw) >= 2 && (nw[0] == "oi" || nw[0] == "ei" || nw[0] == "ola" || nw[0] == "boa") && nw[1] == "eva" {
 		o, nw = o[2:], nw[2:]
 	} else if len(nw) >= 1 && nw[0] == "eva" {
 		o, nw = o[1:], nw[1:]

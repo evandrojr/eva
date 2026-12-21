@@ -498,3 +498,21 @@ Bot runs as a goroutine started/stopped via `/telegram/start` and `/telegram/sto
 3. **Phase 3:** Artifact generation (requirements.md, kanban.md)
 4. **Phase 4:** Kanban tracking
 5. **Phase 5:** Interactive mode (future)
+
+---
+
+## 11. Voice and Wake (Voz e Ouvido)
+
+EVA can run an always-open listening pipeline: wake word → VAD → local STT
+→ agent → spoken reply. The same pipeline runs on Android/Termux and on the
+desktop (PipeWire).
+
+- Wake word: configurable (`voice_wake_word`; Android uses `oi_eva`).
+- **Volume on wake:** when the wake word is detected, the EVA raises the
+  media/speaker volume to 80% before capturing/answering, if it is below
+  80% (`termux-volume music` on Android/Termux). The raise happens at wake
+  detection, not only when the reply starts. On desktop it does not change
+  the user's volume.
+- If the LLM gateway is unavailable, the EVA still detects the wake word and
+  transcribes speech, but answers that it could not process the request.
+  OpenGate must be running separately; the voice pipeline depends on it.
