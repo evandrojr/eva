@@ -196,6 +196,8 @@ func Run(args []string, webFS embed.FS) error {
 		InsecureSkipVerify: cfg.InsecureSkipVerify,
 		FirecrawlKey:       cfg.FirecrawlKey,
 		OnTelegramMsg:      telegramMsgFn(),
+		RemindersContext:   reminderContextForAgent,
+		RemindersTool:      reminderToolForAgent,
 	})
 
 	if cfg.Interactive || cfg.Terminal {
@@ -764,7 +766,9 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 	})
 
 	http.HandleFunc("/system-prompt-size", func(w http.ResponseWriter, r *http.Request) {
-		ag := agent.New(agent.Config{})
+		cfg := agent.Config{}
+		configureReminderAccess(&cfg)
+		ag := agent.New(cfg)
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]int{"bytes": ag.SystemPromptBytes()})
 	})
@@ -1184,6 +1188,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		agCfg.PermDelete = permDelete
 		agCfg.PermExec = permExec
 		agCfg.PermRoot = permRoot
+		configureReminderAccess(&agCfg)
 
 		// Apply workspace context if provided
 		wsName := ""
@@ -1919,6 +1924,7 @@ func telegramAgentFn() func(chatID int64, sessionID string, text string, goalMod
 			OnlyGoalOnAiGatiator: onlyGoalAi,
 			PlainTextOutput:      true,
 		}
+		configureReminderAccess(&agCfg)
 		sessionMutex.Lock()
 		ag, ok := sessions[sessionID]
 		if !ok {
