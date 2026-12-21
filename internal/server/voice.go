@@ -452,6 +452,10 @@ func runVoicePipeline(ctx context.Context, s voiceSettings, logger *slog.Logger)
 		Wake:    wakeDetector,
 		OnWake: func(word string, score float64) {
 			log.Printf("[VOICE] chamada detectada: %s (score %.2f)", word, score)
+			// Sobe o volume já na chamada: ela precisa ouvir a resposta e
+			// não depender do volume que estava na hora. No desktop o
+			// ensureSpeakVolume não age (só Termux/Android).
+			ensureSpeakVolume(minSpeakVolume)
 			// Bipe curto de confirmação ("te ouvi") — sem GUI, o ouvido
 			// precisa dar feedback sonoro. Em goroutine para não atrasar
 			// a captura da fala seguinte.

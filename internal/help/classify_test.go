@@ -28,6 +28,8 @@ func TestClassify(t *testing.T) {
 		{"Oi Eva manda um recado pro Júnior que o remédio acabou", LevelRecado, "o remédio acabou"},
 		{"manda um recado pro Júnior pedindo que me ligue", LevelRecado, "pedindo que me ligue"},
 		{"fala com meu filho", LevelRecado, ""},
+		{"fala com o meu filho", LevelRecado, ""},
+		{"Boa eva, fala com o meu filho. Isto é um teste.", LevelRecado, "Isto é um teste."},
 		// conversa normal segue para o agente
 		{"que horas são", LevelNone, ""},
 		{"o gato cai da mesa nos desenhos", LevelNone, ""},

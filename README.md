@@ -190,6 +190,9 @@ resposta falada (TTS local). Tudo offline, sem depender do browser.
   são?"). A Bonequinha continua com "alexa" — palavras diferentes evitam
   que as duas respondam à mesma chamada
 - Um **bipe curto** confirma a chamada; um tom suave anuncia a resposta
+- Ao detectar a chamada ("oi Eva"), o volume da caixa de som sobe para 80%
+  (se estiver abaixo) antes de escutar/falar; no notebook/desktop o volume
+  não é alterado
 - A resposta sai pela caixa de som com voz pt-BR (Piper, sidecar da
   instalação da Bonequinha; fallback: supertonic), já **sanitizada para
   fala** (sem markdown/emojis/código) e limitada a 3 frases — a versão
