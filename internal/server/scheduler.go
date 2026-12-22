@@ -454,6 +454,10 @@ func registerSchedulerHandlers() {
 			if globalScheduler == nil {
 				globalScheduler = NewScheduler()
 			}
+			if task.Kind == "reminder" && !reminderScheduleAllowed(task) {
+				http.Error(w, fmt.Sprintf("lembretes não podem ser a partir das %02d:00", reminderCutoffHour), 400)
+				return
+			}
 			globalScheduler.mu.Lock()
 			now := time.Now()
 			task.NextRun = taskNextRun(task, now)
@@ -485,6 +489,12 @@ func registerSchedulerHandlers() {
 			}
 			if globalScheduler == nil {
 				globalScheduler = NewScheduler()
+			}
+			for _, u := range updates {
+				if u.Kind == "reminder" && !reminderScheduleAllowed(u) {
+					http.Error(w, fmt.Sprintf("lembrete %q: não pode ser a partir das %02d:00", u.ID, reminderCutoffHour), 400)
+					return
+				}
 			}
 			now := time.Now()
 			for i := range updates {
