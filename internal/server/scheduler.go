@@ -27,15 +27,13 @@ type ScheduledTask struct {
 	LastResult  string `json:"last_result,omitempty"`
 	LastError   string `json:"last_error,omitempty"`
 
-	// Lembretes (kind="reminder"): sem LLM; notificação + som + voz + confirmação.
+	// Lembretes (kind="reminder"): sem LLM; notificação + som + voz.
 	Kind          string `json:"kind,omitempty"`           // "" (agente) ou "reminder"
 	Message       string `json:"message,omitempty"`        // texto do lembrete
 	MessageBefore string `json:"message_before,omitempty"` // texto antes de start_date (vazio = só começa em start_date)
 	MessageAfter  string `json:"message_after,omitempty"`  // texto depois da janela (vazio = para)
 	StartDate     string `json:"start_date,omitempty"`     // AAAA-MM-DD, primeiro dia
 	Days          int    `json:"days,omitempty"`           // dias de duração a partir de start_date (0 = sem fim)
-	RetryMinutes  int    `json:"retry_minutes,omitempty"`  // repetir sem confirmação (padrão 10)
-	MaxRetries    int    `json:"max_retries,omitempty"`    // repetições (padrão 1; -1 = nenhuma)
 }
 
 type Scheduler struct {
@@ -237,8 +235,6 @@ func (s *Scheduler) check() {
 
 	now := time.Now()
 	updated := false
-
-	s.checkReminderRetries(now)
 
 	for i := range tasks {
 		if !tasks[i].Enabled || tasks[i].NextRun == "" {
@@ -529,7 +525,6 @@ func registerSchedulerHandlers() {
 			http.Error(w, "method not allowed", 405)
 		}
 	})
-	registerReminderHandlers()
 }
 
 func getSchedulerTasks() []ScheduledTask {

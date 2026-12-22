@@ -1,7 +1,6 @@
 package server
 
 import (
-	"sync"
 	"testing"
 	"time"
 )
@@ -74,61 +73,6 @@ func TestReminderText(t *testing.T) {
 	}
 	if got := reminderText(task, at(2026, 12, 26, 8, 0)); got != "só um" {
 		t.Errorf("depois: %q", got)
-	}
-}
-
-func TestReminderRetryAndAck(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	var mu sync.Mutex
-	var sent []string
-	old := deliverFn
-	deliverFn = func(_ ScheduledTask, text string) { mu.Lock(); sent = append(sent, text); mu.Unlock() }
-	defer func() { deliverFn = old; pendingRems = map[string]*pendingReminder{} }()
-	pendingRems = map[string]*pendingReminder{}
-
-	s := &Scheduler{}
-	task := ScheduledTask{ID: "r1", Name: "8h", TZOffset: tz, Message: "Zete, são 8 horas."}
-	now := at(2026, 12, 21, 8, 0)
-	s.fireReminder(task, now)
-
-	// Antes dos 10 min: nada.
-	s.checkReminderRetries(now.Add(9 * time.Minute))
-	// Aos 10 min: repete uma vez e marca sem_resposta (max_retries padrão = 1).
-	s.checkReminderRetries(now.Add(10 * time.Minute))
-	s.checkReminderRetries(now.Add(30 * time.Minute))
-	time.Sleep(50 * time.Millisecond)
-	mu.Lock()
-	n := len(sent)
-	mu.Unlock()
-	if n != 2 {
-		t.Fatalf("esperava 2 envios (original + 1 repetição), veio %d", n)
-	}
-	if es := loadReminderLog(); len(es) != 1 || es[0].Status != "sem_resposta" || es[0].Retries != 1 {
-		t.Fatalf("log: %+v", es)
-	}
-	// Confirmação tardia ainda é registrada.
-	if !AckReminder("r1") {
-		t.Fatal("ack tardio falhou")
-	}
-	if es := loadReminderLog(); es[0].Status != "tomou" {
-		t.Fatalf("log: %+v", es)
-	}
-
-	// Confirmação dentro do prazo cancela a repetição.
-	s.fireReminder(task, now.Add(time.Hour))
-	if !AckReminder("r1") {
-		t.Fatal("ack falhou")
-	}
-	s.checkReminderRetries(now.Add(3 * time.Hour))
-	time.Sleep(50 * time.Millisecond)
-	mu.Lock()
-	n = len(sent)
-	mu.Unlock()
-	if n != 3 {
-		t.Fatalf("esperava 3 envios no total, veio %d", n)
-	}
-	if es := loadReminderLog(); len(es) != 2 || es[1].Status != "tomou" || es[1].Retries != 0 {
-		t.Fatalf("log: %+v", es)
 	}
 }
 
