@@ -65,18 +65,17 @@ func TestSpeakable(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := speakable(tt.in, 10)
+			got := speakable(tt.in)
 			if got != tt.want {
 				t.Errorf("speakable(%q) = %q; quero %q", tt.in, got, tt.want)
 			}
 		})
 	}
 
+	// Respostas longas são faladas inteiras, sem remeter à interface web.
 	long := "Frase um. Frase dois. Frase três. Frase quatro. Frase cinco."
-	got := speakable(long, 3)
-	want := "Frase um. Frase dois. Frase três. A resposta completa está na interface web."
-	if got != want {
-		t.Errorf("limite de frases falhou:\n got %q\nwant %q", got, want)
+	if got := speakable(long); got != long {
+		t.Errorf("resposta longa alterada: %q", got)
 	}
 }
 

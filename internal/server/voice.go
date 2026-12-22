@@ -57,7 +57,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/eva/agent/internal/agent"
 	"github.com/evandrojr/vox/audio"
@@ -537,7 +536,7 @@ func handleVoiceUtterance(ctx context.Context, text string) error {
 
 	reply := runVoiceAgent(msg)
 	appendVoiceConversation(msg, reply)
-	speakVoice(speakable(reply, 3), settings)
+	speakVoice(speakable(reply), settings)
 	return nil
 }
 
@@ -659,7 +658,7 @@ func speakVoice(text string, s voiceSettings) {
 	ensureSpeakVolume(minSpeakVolume)
 	// Tom suave anunciando que a resposta vai ser falada (earcon).
 	playEarcon(s, earconWAV(660, 90, 0.3))
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	if err := p.Play(ctx, data); err != nil {
 		log.Printf("[VOICE] reprodução falhou: %v", err)
@@ -743,38 +742,13 @@ func splitSentences(text string) []string {
 }
 
 // speakable converte a resposta do agente (markdown, emojis, trechos de
-// código) em texto agradável para o TTS e limita a fala a maxSentences
-// frases — respostas longas demais para ouvir são resumidas e a versão
-// completa fica na interface web.
-func speakable(text string, maxSentences int) string {
+// código) em texto agradável para o TTS. A resposta é falada inteira: quem
+// usa a voz não abre a interface web, então nada é cortado nem encaminhado.
+func speakable(text string) string {
 	text = reImage.ReplaceAllString(text, "")
 	text = reCodeBlock.ReplaceAllString(text, "")
 	text = reLink.ReplaceAllString(text, "$1")
 	text = reMarkdown.ReplaceAllString(text, "")
 	text = reEmoji.ReplaceAllString(text, "")
-	text = strings.TrimSpace(reSpace.ReplaceAllString(text, " "))
-	if text == "" {
-		return ""
-	}
-	if maxSentences <= 0 {
-		maxSentences = 3
-	}
-	sentences := splitSentences(text)
-	if len(sentences) <= maxSentences {
-		return text
-	}
-	spoken := strings.Join(sentences[:maxSentences], " ")
-	if utf8.RuneCountInString(spoken) > 400 {
-		spoken = string([]rune(spoken)[:400])
-		// Não corta no meio de palavra.
-		if i := strings.LastIndexAny(spoken, " ,;."); i > 200 {
-			spoken = spoken[:i]
-		}
-	}
-	suffix := ". A resposta completa está na interface web."
-	if strings.HasSuffix(spoken, ".") || strings.HasSuffix(spoken, "!") ||
-		strings.HasSuffix(spoken, "?") || strings.HasSuffix(spoken, "…") {
-		suffix = " A resposta completa está na interface web."
-	}
-	return strings.TrimSpace(spoken) + suffix
+	return strings.TrimSpace(reSpace.ReplaceAllString(text, " "))
 }
