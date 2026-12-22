@@ -90,7 +90,16 @@ var ajudaPhrases = []string{
 // "que" inicial.
 var recadoPrefixes = []string{
 	"fala com meu filho", "fale com meu filho", "falar com meu filho",
+	"fala com o meu filho", "fale com o meu filho", "falar com o meu filho",
 	"fala pro meu filho", "fala para o meu filho", "fale pro meu filho", "fale para o meu filho",
+	"fala pra meu filho", "fala pra o meu filho", "fale pra meu filho", "fale pra o meu filho",
+	"falar pra meu filho", "falar pra o meu filho",
+	"fala para meu filho", "fale para meu filho", "fale para o meu filho",
+	"falar para meu filho", "falar para o meu filho",
+	"fala pra junior", "fala pra o junior", "fale pra junior", "fale pra o junior",
+	"falar pra junior", "falar pra o junior",
+	"fala para junior", "fala para o junior", "fale para junior", "fale para o junior",
+	"falar para junior", "falar para o junior",
 	"fala com o junior", "fale com o junior", "fala pro junior", "fale pro junior",
 	"fala para o junior", "fale para o junior",
 	"fala com evandro", "fala com o evandro", "fala pro evandro",
@@ -153,7 +162,7 @@ func hasAccentedCai(text string) bool {
 
 // dropWake remove "oi eva" / "ei eva" / "eva" iniciais.
 func dropWake(w []string) []string {
-	if len(w) >= 2 && (w[0] == "oi" || w[0] == "ei" || w[0] == "ola") && w[1] == "eva" {
+	if len(w) >= 2 && (w[0] == "oi" || w[0] == "ei" || w[0] == "ola" || w[0] == "boa") && w[1] == "eva" {
 		return w[2:]
 	}
 	if len(w) >= 1 && w[0] == "eva" {
@@ -177,9 +186,16 @@ func matchRecado(text string) (Result, bool) {
 		o = append(o, strings.Trim(w, " "))
 		nw = append(nw, strings.Join(k, " "))
 	}
-	if len(nw) >= 2 && (nw[0] == "oi" || nw[0] == "ei" || nw[0] == "ola") && nw[1] == "eva" {
+	if len(nw) >= 2 && (nw[0] == "oi" || nw[0] == "ei" || nw[0] == "ola" || nw[0] == "boa") && nw[1] == "eva" {
 		o, nw = o[2:], nw[2:]
 	} else if len(nw) >= 1 && nw[0] == "eva" {
+		o, nw = o[1:], nw[1:]
+	}
+	// "mas fala pra meu filho ...": o "mas" inicial é marcador (correção/
+	// adiamento), não faz parte do gatilho do recado. Só é removido aqui;
+	// se o restante não casar com nenhum prefixo, a fala continua sendo
+	// tratada como conversa normal.
+	if len(nw) > 0 && nw[0] == "mas" {
 		o, nw = o[1:], nw[1:]
 	}
 	head := " " + strings.Join(nw, " ") + " "

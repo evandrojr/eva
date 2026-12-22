@@ -57,7 +57,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/eva/agent/internal/agent"
 	"github.com/evandrojr/vox/audio"
@@ -452,6 +451,10 @@ func runVoicePipeline(ctx context.Context, s voiceSettings, logger *slog.Logger)
 		Wake:    wakeDetector,
 		OnWake: func(word string, score float64) {
 			log.Printf("[VOICE] chamada detectada: %s (score %.2f)", word, score)
+			// Sobe o volume já na chamada: ela precisa ouvir a resposta e
+			// não depender do volume que estava na hora. No desktop o
+			// ensureSpeakVolume não age (só Termux/Android).
+			ensureSpeakVolume(minSpeakVolume)
 			// Bipe curto de confirmação ("te ouvi") — sem GUI, o ouvido
 			// precisa dar feedback sonoro. Em goroutine para não atrasar
 			// a captura da fala seguinte.
@@ -537,7 +540,7 @@ func handleVoiceUtterance(ctx context.Context, text string) error {
 
 	reply := runVoiceAgent(msg)
 	appendVoiceConversation(msg, reply)
-	speakVoice(speakable(reply, 3), settings)
+	speakVoice(speakable(reply), settings)
 	return nil
 }
 
@@ -660,7 +663,9 @@ func speakVoice(text string, s voiceSettings) {
 	ensureSpeakVolume(minSpeakVolume)
 	// Tom suave anunciando que a resposta vai ser falada (earcon).
 	playEarcon(s, earconWAV(660, 90, 0.3))
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	// Respostas longas podem passar de 2 min: o limite segura a reprodução
+	// sem cortar a fala no meio.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	if err := p.Play(ctx, data); err != nil {
 		log.Printf("[VOICE] reprodução falhou: %v", err)
@@ -720,62 +725,14 @@ var (
 	reSpace     = regexp.MustCompile(`\s+`)
 )
 
-// splitSentences divide o texto em frases após ". ! ? …" seguidos de
-// espaço. Heurística simples e sem dependências (Go regexp não tem
-// lookbehind); abreviações pontuais são aceitáveis aqui.
-func splitSentences(text string) []string {
-	var out []string
-	var cur strings.Builder
-	runes := []rune(text)
-	for i, r := range runes {
-		cur.WriteRune(r)
-		if (r == '.' || r == '!' || r == '?' || r == '…') && i+1 < len(runes) &&
-			(runes[i+1] == ' ' || runes[i+1] == '\n' || runes[i+1] == '\t') {
-			if s := strings.TrimSpace(cur.String()); s != "" {
-				out = append(out, s)
-			}
-			cur.Reset()
-		}
-	}
-	if s := strings.TrimSpace(cur.String()); s != "" {
-		out = append(out, s)
-	}
-	return out
-}
-
 // speakable converte a resposta do agente (markdown, emojis, trechos de
-// código) em texto agradável para o TTS e limita a fala a maxSentences
-// frases — respostas longas demais para ouvir são resumidas e a versão
-// completa fica na interface web.
-func speakable(text string, maxSentences int) string {
+// código) em texto agradável para o TTS. Não resume nem corta: a EVA fala a
+// resposta completa por voz (a mesma resposta fica salva na conversa/Web UI).
+func speakable(text string) string {
 	text = reImage.ReplaceAllString(text, "")
 	text = reCodeBlock.ReplaceAllString(text, "")
 	text = reLink.ReplaceAllString(text, "$1")
 	text = reMarkdown.ReplaceAllString(text, "")
 	text = reEmoji.ReplaceAllString(text, "")
-	text = strings.TrimSpace(reSpace.ReplaceAllString(text, " "))
-	if text == "" {
-		return ""
-	}
-	if maxSentences <= 0 {
-		maxSentences = 3
-	}
-	sentences := splitSentences(text)
-	if len(sentences) <= maxSentences {
-		return text
-	}
-	spoken := strings.Join(sentences[:maxSentences], " ")
-	if utf8.RuneCountInString(spoken) > 400 {
-		spoken = string([]rune(spoken)[:400])
-		// Não corta no meio de palavra.
-		if i := strings.LastIndexAny(spoken, " ,;."); i > 200 {
-			spoken = spoken[:i]
-		}
-	}
-	suffix := ". A resposta completa está na interface web."
-	if strings.HasSuffix(spoken, ".") || strings.HasSuffix(spoken, "!") ||
-		strings.HasSuffix(spoken, "?") || strings.HasSuffix(spoken, "…") {
-		suffix = " A resposta completa está na interface web."
-	}
-	return strings.TrimSpace(spoken) + suffix
+	return strings.TrimSpace(reSpace.ReplaceAllString(text, " "))
 }
