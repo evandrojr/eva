@@ -101,3 +101,53 @@ func TestCommandDetector(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigAcceptsExtraWords(t *testing.T) {
+	c := Config{Word: "hey_jarvis", Words: []string{"eva"}}
+	if !c.accepts("hey_jarvis") || !c.accepts("EVA") {
+		t.Error("deveria aceitar a palavra padrão e as extras")
+	}
+	if c.accepts("alexa") {
+		t.Error("não deveria aceitar palavra não configurada")
+	}
+	if (Config{Word: "hey_jarvis"}).accepts("eva") {
+		t.Error("sem Words, só a palavra padrão é aceita")
+	}
+}
+
+func TestCommandDetectorAcceptsExtraWord(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "fake-sidecar.sh")
+	contents := "#!/bin/sh\n" +
+		"printf '{\"ready\":true,\"word\":\"eva\"}\\n'\n" +
+		"printf '{\"event\":\"wake\",\"word\":\"eva\",\"score\":0.91}\\n'\n" +
+		"cat > /dev/null\n"
+	if err := os.WriteFile(script, []byte(contents), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	detector, err := New(Config{
+		Word:         "hey_jarvis",
+		Words:        []string{"eva"},
+		Command:      script,
+		Args:         []string{"--fake"},
+		Threshold:    0.5,
+		VADThreshold: 0.5,
+	}, discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := detector.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer detector.Close()
+	select {
+	case event := <-detector.Events():
+		if event.Word != "eva" || event.Score != 0.91 {
+			t.Errorf("evento = %+v", event)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("evento da palavra extra não chegou")
+	}
+}

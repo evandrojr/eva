@@ -190,6 +190,12 @@ resposta falada (TTS local). Tudo offline, sem depender do browser.
   são?"). A Bonequinha continua com "alexa" — palavras diferentes evitam
   que as duas respondam à mesma chamada
 - Um **bipe curto** confirma a chamada; um tom suave anuncia a resposta
+- Se o STT não reconhecer a fala (silencio/ruído, `UnknownValueError`) ou
+  falhar (rede), o EVA **não fica mudo**: toca um bipe grave, avisa na
+  conversa "voz", fala "Não entendi. Pode repetir, por favor?" e grava o
+  motivo no log. Nos 8 s seguintes (`voice_followup_ms`) ele aceita a
+  repetição **sem exigir a palavra de chamada** de novo. Falha passageira
+  de rede é tentada mais uma vez antes do aviso
 - A resposta sai pela caixa de som com voz pt-BR (Piper, sidecar da
   instalação da Bonequinha; fallback: supertonic), já **sanitizada para
   fala** (sem markdown/emojis/código) e limitada a 3 frases — a versão
@@ -217,13 +223,32 @@ em `vox/` — módulo Go compartilhado com a Bonequinha
 
 Configuração em `~/.eva/config.json` (chaves `voice_*`, todas opcionais):
 `voice_enabled` (padrão `true` — use `false` para desligar o ouvido),
-`voice_wake_word` (padrão `hey_jarvis`; modelos disponíveis: alexa,
-hey_jarvis, hey_mycroft, timer, weather), `voice_stt_binary`,
+`voice_wake_word` (padrão `hey_jarvis`; modelos pré-treinados do
+openWakeWord: alexa, hey_jarvis, hey_mycroft, hey_rhasspy, timer, weather),
+`voice_wake_words` (lista de nomes extras aceitos, ex.: `["eva"]` — veja
+abaixo), `voice_followup_ms` (padrão 8000 — janela para repetir a fala
+depois de um "não entendi", sem nova chamada), `voice_stt_binary`,
 `voice_stt_model`, `voice_capture_binary`, `voice_play_binary`,
 `voice_volume`, `voice_piper_voice` (`dii` ou `cadu`),
 `voice_piper_speed` (padrão 0.85) e `voice_piper_pause` (0.5 s) etc. — a
 lista completa está em `internal/server/voice.go`. A voz é a mesma da
 Bonequinha: Dii, fala lenta e pausada.
+
+**Palavra "Eva"**: o openWakeWord não tem modelo pré-treinado para "Eva"
+(só os seis nomes acima), então o padrão é "hey jarvis". Dá para usar uma
+palavra própria sem recompilar nada: treine um modelo `eva_v0.1.onnx` com
+o openWakeWord, ponha em `~/.local/share/eva-voice/models/`, registre em
+`~/.eva/wake.json` (`{"palavras": {"eva": {"modelo": "...eva_v0.1.onnx"}}}`)
+e acrescente `"voice_wake_words": ["eva"]` no config — o sidecar já lê o
+`wake.json` e o Go passa a aceitar o nome novo. O passo a passo e a
+alternativa pré-treinada ("alexa") estão em
+`scripts/eva-voice/README.md`.
+
+Os wrappers locais da voz (`voxtype`, `eva-play`, `eva-capture`,
+`eva-voice`, `wake_sidecar.py`, `tts_sidecar.py`, `evanotice.py`) também
+são versionados em `scripts/eva-voice/`; para atualizar a instalação em
+`~/.local/share/eva-voice` rode `scripts/eva-voice/install.sh` (faz backup
+antes) e reinicie o EVA.
 
 Dica de teste sem microfone: o VAD calibrado espera voz real (RMS ≥ ~0.12);
 áudio reproduzido por caixa de som costuma chegar fraco demais (~0.05) e

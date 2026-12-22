@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Captura PCM 16 kHz mono s16 do microfone (stdout) e PAUSA a escuta de verdade:
+o EVA não lê o pipe enquanto transcreve, pensa ou fala; este filtro continua
+lendo o pw-record e descarta o que ficou velho (> MAX_AGE s) ou foi captado
+com o alto-falante ligado (~/.eva/speaking, ou até 1 s depois, ~/.eva/spoke_at),
+para o EVA não ouvir a si mesmo nem processar áudio atrasado."""
+import collections, os, subprocess, sys, threading, time
+
+MAX_AGE = 1.5      # s; áudio mais velho que isso é lixo para a conversa ao vivo
+TAIL_MUTE = 1.0    # s após o fim da fala
+HOME = os.path.expanduser("~")
+SPEAKING = os.path.join(HOME, ".eva", "speaking")
+SPOKE_AT = os.path.join(HOME, ".eva", "spoke_at")
+os.environ.setdefault("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid())
+
+def muted(now):
+    if os.path.exists(SPEAKING):
+        return True
+    try:
+        return now - float(open(SPOKE_AT).read().strip()) < TAIL_MUTE
+    except (OSError, ValueError):
+        return False
+
+DBG = open('/tmp/cap.raw', 'wb') if os.path.exists('/tmp/eva-cap-debug') else None
+FEED = "/tmp/eva-test-feed"   # só para testes: arquivo de áudio injetado no lugar do microfone
+if os.path.exists(FEED):
+    open('/tmp/eva-voice-timing.log','a').write('%s feed-start\n' % time.strftime('%T'))
+    cmd = ["ffmpeg", "-loglevel", "quiet", "-re", "-i", open(FEED).read().strip(), "-af", "apad=whole_dur=120",
+           "-ar", "16000", "-ac", "1", "-f", "s16le", "-"]
+else:
+    cmd = ["pw-record", "--rate", "16000", "--channels", "1", "--format", "s16", "--raw", "-"]
+proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+q = collections.deque(maxlen=100)  # ~2 s; o excedente velho cai sozinho
+cv = threading.Condition()
+
+def reader():
+    while True:
+        chunk = proc.stdout.read(640)  # 20 ms
+        if not chunk:
+            with cv:
+                q.append(None); cv.notify()
+            return
+        now = time.time()
+        if muted(now):
+            continue
+        with cv:
+            q.append((now, chunk)); cv.notify()
+
+threading.Thread(target=reader, daemon=True).start()
+out = sys.stdout.buffer
+try:
+    while True:
+        with cv:
+            while not q:
+                cv.wait()
+            item = q.popleft()
+        if item is None:
+            break
+        t, chunk = item
+        if time.time() - t > MAX_AGE:
+            continue
+        out.write(chunk); out.flush()
+        if DBG:
+            DBG.write(chunk); DBG.flush()
+except (BrokenPipeError, KeyboardInterrupt):
+    pass
+finally:
+    proc.terminate()

@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Substituto do `voxtype transcribe <wav>` usado pelo EVA: STT gratuito do Google
+(recognize_google, pt-BR, sem chave). Só o trecho falado após a chamada chega aqui.
+Fala não reconhecida (UnknownValueError) ou erro de rede: aviso no stderr + saída
+com status 1. "fala nao reconhecida" no stderr é o que o EVA (vox/stt) usa para
+distinguir "não entendi" de falha do serviço — não remova essa mensagem."""
+import io, os, sys, time, wave
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import evanotice
+import speech_recognition as sr
+
+TIMING = "/tmp/eva-voice-timing.log"  # medição opcional: só grava se o arquivo existir
+
+def padded(wav_path):
+    """Acrescenta silêncio antes/depois: sem isso o Google costuma cortar a última palavra."""
+    with wave.open(wav_path) as w:
+        params, frames = w.getparams(), w.readframes(w.getnframes())
+    pad = lambda sec: b"\x00" * (int(params.framerate * sec) * params.sampwidth * params.nchannels)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as out:
+        out.setparams(params)
+        out.writeframes(pad(0.3) + frames + pad(0.7))
+    buf.seek(0)
+    return buf
+
+def main():
+    t0 = time.time()
+    r = sr.Recognizer()
+    r.operation_timeout = 15
+    try:
+        with sr.AudioFile(padded(sys.argv[-1])) as src:
+            audio = r.record(src)
+        text = r.recognize_google(audio, language="pt-BR")
+    except sr.UnknownValueError:
+        # Antes isto era um `return 1` mudo: o EVA só registrava "exit status 1"
+        # e ficava em silêncio. A mensagem (ASCII, para não depender do locale)
+        # vira stt.ErrNoSpeech no Go, que avisa "Não entendi, pode repetir?".
+        sys.stderr.write("google stt: fala nao reconhecida (UnknownValueError)\n")
+        return 1
+    except Exception as exc:  # rede, HTTP, formato
+        sys.stderr.write(f"google stt: {exc}\n")
+        evanotice.notice("A voz está indisponível agora (sem conexão com o serviço de reconhecimento). Use o teclado nesta janela.")
+        return 1
+    if os.path.exists(TIMING):
+        open(TIMING, "a").write("%s stt %.2fs\n" % (time.strftime("%T"), time.time() - t0))
+    print(text)
+    return 0
+
+sys.exit(main())

@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Liga/desliga a voz do EVA sem tocar nas outras chaves de ~/.eva/config.json.
+  eva-voice on      aplica as chaves voice_* (wake local + STT Google + TTS edge-tts)
+  eva-voice off     voice_enabled=false (as outras chaves de voz ficam)
+  eva-voice status"""
+import json, os, sys
+B = os.path.expanduser("~/.local/share/eva-voice")
+P = os.path.expanduser("~/.eva/config.json")
+KEYS = {
+ "voice_enabled": True, "voice_wake_word": "hey_jarvis", "voice_wake_threshold": 0.5,
+ "voice_wake_python": B + "/venv/bin/python", "voice_wake_script": B + "/wake_sidecar.py",
+ "voice_wake_trim_ms": 300,
+ "voice_stt_binary": B + "/bin/voxtype", "voice_stt_engine": "google", "voice_stt_model": B + "/models",
+ "voice_stt_language": "pt-BR",
+ "voice_capture_binary": B + "/bin/eva-capture", "voice_play_binary": B + "/bin/eva-play",
+ "voice_piper_python": B + "/venv/bin/python", "voice_piper_script": B + "/tts_sidecar.py",
+ "voice_piper_models": B + "/models", "voice_piper_speed": 0.85, "voice_volume": 1.0,
+ "voice_vad_start": 0.03, "voice_vad_end": 0.012, "voice_vad_silence_ms": 1000,
+ "voice_vad_min_speech_ms": 400, "voice_vad_max_speech_ms": 10000,
+}
+def load():
+    try: return json.load(open(P))
+    except (OSError, ValueError): return {}
+def save(c):
+    json.dump(c, open(P + ".tmp", "w"), indent=2, ensure_ascii=False); os.replace(P + ".tmp", P)
+cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
+c = load()
+if cmd == "on": c.update(KEYS); save(c)
+elif cmd == "off": c["voice_enabled"] = False; save(c)
+print("voice_enabled =", load().get("voice_enabled"), "| stt:", load().get("voice_stt_engine"))

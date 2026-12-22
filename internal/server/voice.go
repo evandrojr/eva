@@ -11,6 +11,11 @@ package server
 //	voice_enabled            bool   (padrão true)
 //	voice_wake_word          string ("hey_jarvis" — a Bonequinha usa "alexa";
 //	                                palavras diferentes evitam resposta dupla)
+//	voice_wake_words         []string (nomes extras aceitos além de
+//	                                voice_wake_word, p.ex. "eva" registrado em
+//	                                ~/.eva/wake.json com modelo próprio)
+//	voice_followup_ms        int    (8000 — depois de um "não entendi", escuta
+//	                                a repetição sem exigir a palavra de chamada)
 //	voice_wake_python        string (~/.local/share/bonequinha/python/.venv/bin/python)
 //	voice_wake_script        string (~/.local/share/bonequinha/python/wake_sidecar.py)
 //	voice_wake_threshold     float  (0.5)
@@ -18,7 +23,11 @@ package server
 //	voice_wake_hold_ms       int    (1000)
 //	voice_wake_trim_ms       int    (150)
 //	voice_stt_binary         string (/usr/lib/voxtype/voxtype-onnx-avx2)
-//	voice_stt_engine         string ("parakeet")
+//	voice_stt_engine         string ("parakeet"; use "transcribe-cpp" para o
+//	                               sidecar ggml do ditado do Orca, que roda em
+//	                               CPUs sem AVX — padrão do binário vira
+//	                               ~/.local/share/eva-speech/eva-stt e do
+//	                               modelo o gguf em ~/.config/orca/speech-models)
 //	voice_stt_model          string (~/.local/share/voxtype/models/parakeet-tdt-0.6b-v3-int8)
 //	voice_stt_threads        int    (8)
 //	voice_stt_language       string ("pt-BR")
@@ -44,6 +53,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -75,12 +85,14 @@ type voiceSettings struct {
 	Enabled bool
 
 	WakeWord         string
+	WakeWords        []string
 	WakePython       string
 	WakeScript       string
 	WakeThreshold    float64
 	WakeVADThreshold float64
 	WakeHoldMS       int
 	WakeTrimMS       int
+	FollowUpMS       int
 
 	STTBinary   string
 	STTEngine   string
@@ -125,6 +137,7 @@ func defaultVoiceSettings() voiceSettings {
 		WakeVADThreshold: 0.5,
 		WakeHoldMS:       1000,
 		WakeTrimMS:       150,
+		FollowUpMS:       8000,
 		STTBinary:        "/usr/lib/voxtype/voxtype-onnx-avx2",
 		STTEngine:        "parakeet",
 		STTModel:         filepath.Join(home, ".local", "share", "voxtype", "models", "parakeet-tdt-0.6b-v3-int8"),
@@ -198,12 +211,14 @@ func loadVoiceSettings() voiceSettings {
 
 	boolFrom("voice_enabled", &s.Enabled)
 	str("voice_wake_word", &s.WakeWord)
+	strList("voice_wake_words", &s.WakeWords)
 	str("voice_wake_python", &s.WakePython)
 	str("voice_wake_script", &s.WakeScript)
 	num("voice_wake_threshold", &s.WakeThreshold)
 	num("voice_wake_vad_threshold", &s.WakeVADThreshold)
 	integer("voice_wake_hold_ms", &s.WakeHoldMS)
 	integer("voice_wake_trim_ms", &s.WakeTrimMS)
+	integer("voice_followup_ms", &s.FollowUpMS)
 	str("voice_stt_binary", &s.STTBinary)
 	str("voice_stt_engine", &s.STTEngine)
 	str("voice_stt_model", &s.STTModel)
@@ -226,6 +241,20 @@ func loadVoiceSettings() voiceSettings {
 	str("voice_piper_voice", &s.PiperVoice)
 	num("voice_piper_speed", &s.PiperSpeed)
 	num("voice_piper_pause", &s.PiperPause)
+
+	// Engine "transcribe-cpp" (ggml, o mesmo do ditado do Orca; não exige
+	// AVX): quando binário/modelo ainda são os padrões do voxtype, cai nos
+	// caminhos do sidecar e do modelo gguf baixado pelo Orca.
+	if strings.EqualFold(strings.TrimSpace(s.STTEngine), "transcribe-cpp") {
+		d := defaultVoiceSettings()
+		if s.STTBinary == d.STTBinary {
+			s.STTBinary = filepath.Join(home, ".local", "share", "eva-speech", "eva-stt")
+		}
+		if s.STTModel == d.STTModel {
+			s.STTModel = filepath.Join(home, ".config", "orca", "speech-models",
+				"parakeet-tdt-0.6b-v3-int8", "parakeet-tdt-0.6b-v3-Q8_0.gguf")
+		}
+	}
 
 	// Repassa os caminhos configurados para o provider Piper do tts.go.
 	if s.PiperPython != "" {
@@ -399,6 +428,26 @@ func registerVoiceHandlers() {
 	})
 }
 
+// newTranscriber escolhe o adaptador de STT pelo voice_stt_engine:
+// "transcribe-cpp" usa o sidecar ggml (roda em CPUs sem AVX); qualquer
+// outro valor ("parakeet", "whisper", vazio) usa o CLI voxtype, como antes.
+func newTranscriber(s voiceSettings, logger *slog.Logger) (stt.Transcriber, error) {
+	if strings.EqualFold(strings.TrimSpace(s.STTEngine), "transcribe-cpp") {
+		return stt.NewTranscribeCpp(stt.TranscribeCppConfig{
+			Binary:   s.STTBinary,
+			Model:    s.STTModel,
+			Language: s.STTLanguage,
+		}, logger)
+	}
+	return stt.NewVoxtype(stt.VoxtypeConfig{
+		Binary:   s.STTBinary,
+		Language: s.STTLanguage,
+		Engine:   s.STTEngine,
+		Model:    s.STTModel,
+		Threads:  s.STTThreads,
+	}, logger)
+}
+
 // runVoicePipeline monta capture + VAD + wake + STT e escuta até o contexto
 // acabar ou a captura falhar.
 func runVoicePipeline(ctx context.Context, s voiceSettings, logger *slog.Logger) error {
@@ -418,19 +467,14 @@ func runVoicePipeline(ctx context.Context, s voiceSettings, logger *slog.Logger)
 		capture.Close()
 		return fmt.Errorf("vad: %w", err)
 	}
-	transcriber, err := stt.NewVoxtype(stt.VoxtypeConfig{
-		Binary:   s.STTBinary,
-		Language: s.STTLanguage,
-		Engine:   s.STTEngine,
-		Model:    s.STTModel,
-		Threads:  s.STTThreads,
-	}, logger)
+	transcriber, err := newTranscriber(s, logger)
 	if err != nil {
 		capture.Close()
 		return fmt.Errorf("stt: %w", err)
 	}
 	wakeDetector, err := wake.New(wake.Config{
 		Word:         s.WakeWord,
+		Words:        s.WakeWords,
 		Command:      s.WakePython,
 		Args:         []string{s.WakeScript},
 		Threshold:    s.WakeThreshold,
@@ -461,6 +505,12 @@ func runVoicePipeline(ctx context.Context, s voiceSettings, logger *slog.Logger)
 		StayAwake:   theHelp.stayAwake,
 		WakeTrim:    time.Duration(s.WakeTrimMS) * time.Millisecond,
 		WakeTimeout: 5 * time.Second,
+		// Antes, STT vazio/erro só virava log: o dono falava e não recebia
+		// resposta nem aviso. Agora leva retorno sonoro e escrito.
+		OnTranscribeFail: func(ctx context.Context, reason error, dur time.Duration) bool {
+			return handleVoiceMiss(ctx, s, reason, dur)
+		},
+		FollowUpTimeout: time.Duration(s.FollowUpMS) * time.Millisecond,
 	}
 
 	// Diagnóstico opcional (EVA_VOICE_DEBUG=1): loga o pico de RMS por segundo,
@@ -488,8 +538,10 @@ func runVoicePipeline(ctx context.Context, s voiceSettings, logger *slog.Logger)
 // voiceMessage decide o que fazer com o texto transcrito: com wake word
 // configurada, só aceita falas capturadas após a chamada (o texto chega
 // integral, sem precisar remover o prefixo); sem wake word, remove um
-// prefixo de chamada que o STT porventura tenha transcrito junto.
-func voiceMessage(text, wakeWord string, wakeTriggered bool) string {
+// prefixo de chamada que o STT porventura tenha transcrito junto. extraWords
+// são os nomes de voice_wake_words: valem junto com a palavra principal
+// (ex.: "Oi Eva" e "hey jarvis"), inclusive no prefixo transcrito.
+func voiceMessage(text, wakeWord string, wakeTriggered bool, extraWords ...string) string {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return ""
@@ -500,15 +552,20 @@ func voiceMessage(text, wakeWord string, wakeTriggered bool) string {
 	if wakeTriggered {
 		return text
 	}
-	// Fala sem chamada: ignora, a menos que comece com a palavra de chamada
-	// (caso em que o STT a transcreveu junto — remove o prefixo). O nome do
-	// modelo pode usar underscore ("hey_jarvis") enquanto o STT transcreve
-	// com espaço ("hey jarvis").
+	// Fala sem chamada: ignora, a menos que comece com uma das palavras de
+	// chamada (caso em que o STT a transcreveu junto — remove o prefixo). O
+	// nome do modelo pode usar underscore ("hey_jarvis", "oi_eva") enquanto o
+	// STT transcreve com espaço ("hey jarvis", "oi eva").
 	lower := strings.ToLower(text)
-	wakeLower := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(wakeWord, "_", " ")))
-	if idx := strings.Index(lower, wakeLower); idx >= 0 && idx <= 1 {
-		rest := text[idx+len(wakeLower):]
-		return strings.TrimSpace(strings.TrimLeft(rest, ",.:;!?-–— "))
+	for _, word := range append([]string{wakeWord}, extraWords...) {
+		wakeLower := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(word, "_", " ")))
+		if wakeLower == "" {
+			continue
+		}
+		if idx := strings.Index(lower, wakeLower); idx >= 0 && idx <= 1 {
+			rest := text[idx+len(wakeLower):]
+			return strings.TrimSpace(strings.TrimLeft(rest, ",.:;!?-–— "))
+		}
 	}
 	return ""
 }
@@ -520,7 +577,7 @@ func handleVoiceUtterance(ctx context.Context, text string) error {
 	defer voiceMu.Unlock()
 
 	settings := loadVoiceSettings()
-	msg := voiceMessage(text, settings.WakeWord, listener.WakeTriggered(ctx))
+	msg := voiceMessage(text, settings.WakeWord, listener.WakeTriggered(ctx), settings.WakeWords...)
 	if msg == "" {
 		return nil
 	}
@@ -539,6 +596,77 @@ func handleVoiceUtterance(ctx context.Context, text string) error {
 	appendVoiceConversation(msg, reply)
 	speakVoice(speakable(reply, 3), settings)
 	return nil
+}
+
+// handleVoiceMiss dá retorno ao dono quando o STT não entende a fala (antes
+// só um log INFO/WARN aparecia e o EVA ficava em silêncio): registra o motivo
+// no log, escreve um aviso na conversa "voz" (visível na Web UI), toca um
+// bipe grave de erro e fala "Não entendi, pode repetir?". Devolve true para o
+// listener manter a escuta aberta por voice_followup_ms, de modo que a pessoa
+// só repita a fala, sem chamar a palavra de chamada de novo.
+func handleVoiceMiss(ctx context.Context, s voiceSettings, reason error, dur time.Duration) bool {
+	// Ruído/TV que disparou a chamada por engano não deve fazer o EVA falar
+	// sozinho: sem chamada de verdade, só registra.
+	if s.WakeWord != "" && !listener.WakeTriggered(ctx) {
+		log.Printf("[VOICE] fala ignorada (sem chamada): %v", reason)
+		return false
+	}
+	log.Printf("[VOICE] não entendi a fala (%.1fs): %v", dur.Seconds(), reason)
+
+	followUp := s.FollowUpMS > 0
+	msg := voiceMissMessage(reason, followUp)
+	appendVoiceNotice(msg)
+	// Bipe grave duplo = deu errado (o bipe agudo confirma a chamada).
+	playEarcon(s, earconWAV(330, 140, 0.3))
+	playEarcon(s, earconWAV(262, 180, 0.3))
+	speakVoice(msg, s)
+	return followUp
+}
+
+// voiceMissMessage escolhe a frase dita e escrita quando o STT não entendeu.
+// Fala não reconhecida pede repetição; falha de rede/serviço pede nova
+// tentativa. Com follow-up ativo, deixa claro que não precisa chamar de novo.
+func voiceMissMessage(reason error, followUp bool) string {
+	if errors.Is(reason, stt.ErrNoSpeech) {
+		if followUp {
+			return "Não entendi. Pode repetir, por favor?"
+		}
+		return "Não entendi o que você disse."
+	}
+	if followUp {
+		return "Tive um problema para ouvir. Pode repetir, por favor?"
+	}
+	return "Tive um problema para ouvir você. Tente de novo."
+}
+
+var voiceNoticeMu sync.Mutex
+
+// appendVoiceNotice escreve um aviso na conversa "voz" no mesmo formato do
+// evanotice.py dos wrappers Python, no máximo um a cada 60 s (marca em
+// ~/.eva/voice_notice_at, compartilhada com o evanotice).
+func appendVoiceNotice(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	voiceNoticeMu.Lock()
+	defer voiceNoticeMu.Unlock()
+	home, _ := os.UserHomeDir()
+	stamp := filepath.Join(home, ".eva", "voice_notice_at")
+	if info, err := os.Stat(stamp); err == nil && time.Since(info.ModTime()) < time.Minute {
+		return
+	}
+	path := voiceConversationPath()
+	os.MkdirAll(filepath.Dir(path), 0755)
+	var msgs []agent.Message
+	if data, err := os.ReadFile(path); err == nil {
+		json.Unmarshal(data, &msgs)
+	}
+	msgs = append(msgs, agent.Message{Role: "assistant", Content: "⚠️ " + text})
+	if data, err := json.Marshal(msgs); err == nil {
+		os.WriteFile(path, data, 0644)
+	}
+	os.WriteFile(stamp, nil, 0644)
 }
 
 // runVoiceAgent espelha o telegramAgentFn: cria/reaproveita o agente da

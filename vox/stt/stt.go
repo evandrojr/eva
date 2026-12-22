@@ -3,8 +3,16 @@ package stt
 
 import (
 	"context"
+	"errors"
 	"strings"
 )
+
+// ErrNoSpeech indica que o áudio chegou ao motor de STT mas nenhuma fala foi
+// reconhecida (silêncio, ruído ou fala incompreensível). Não é falha de
+// infraestrutura: repetir o mesmo áudio não adianta — quem chama deve avisar
+// a pessoa e pedir que ela repita. Motores que sinalizam isso (voxtype,
+// transcribe-cpp) devolvem este erro em vez de uma mensagem genérica.
+var ErrNoSpeech = errors.New("nenhuma fala reconhecida")
 
 // Audio contém amostras PCM de 16 bits e a taxa de amostragem correspondente.
 type Audio struct {

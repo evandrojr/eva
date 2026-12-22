@@ -1,0 +1,54 @@
+#!/bin/bash
+# Toca WAV da stdin pelo alto-falante. Para falas (WAV grande) marca ~/.eva/speaking:
+# o eva-capture descarta o áudio do microfone e o wake_sidecar ignora detecções nesse
+# período. Bipes curtos (< 16 KB, ~0,5 s) não silenciam a escuta (o bipe da chamada
+# toca justo antes de a pessoa falar).
+#
+# Correções (incidente de 20/12 14:05: "reprodução falhou: eva-play: exit status 1"):
+# - o status saía 1 sempre que /tmp/eva-voice-timing.log não existia, porque a
+#   última linha era `[ -f ... ] && echo` (teste falso virava status do script);
+# - o stderr do pw-play ia para /dev/null: falha real não deixava pista. Agora
+#   vai para ~/.eva/eva-play.log e o pw-play é tentado uma segunda vez;
+# - o script termina sempre com `exit 0` no caminho de sucesso.
+. "$(dirname "$0")/common.sh"
+mkdir -p "$HOME/.eva"
+log="$HOME/.eva/eva-play.log"
+tmp=$(mktemp /tmp/eva-play.XXXXXX.wav)
+cat > "$tmp"
+trap 'rm -f "$tmp" "$HOME/.eva/speaking"' EXIT
+
+play() {
+  pw-play "$tmp"
+}
+
+timing() {
+  if [ -f /tmp/eva-voice-timing.log ]; then
+    echo "$(date +%T.%N) $1" >> /tmp/eva-voice-timing.log
+  fi
+  return 0
+}
+
+if [ "$(stat -c %s "$tmp")" -ge 16000 ]; then
+  vol=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null | awk '{print $2}')
+  awk -v v="${vol:-0}" 'BEGIN{exit !(v<0.85)}' && wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.85 2>/dev/null
+  touch "$HOME/.eva/speaking"
+  timing play-start
+  if ! play 2>>"$log"; then
+    echo "$(date '+%F %T') pw-play falhou (1ª tentativa), repetindo" >> "$log"
+    sleep 0.2
+    if ! play 2>>"$log"; then
+      echo "$(date '+%F %T') pw-play falhou duas vezes; arquivo=$tmp" >> "$log"
+      exit 1
+    fi
+  fi
+  date +%s.%N > "$HOME/.eva/spoke_at"
+  timing play-end
+else
+  # bipe: o microfone não deve ouvi-lo, mas a cauda de silêncio é curta (a pessoa já vai falar)
+  touch "$HOME/.eva/speaking"
+  play 2>>"$log" || echo "$(date '+%F %T') pw-play (bipe) falhou" >> "$log"
+  sleep 0.15
+  rm -f "$HOME/.eva/speaking"
+  date +%s.%N | awk '{printf "%.3f\n", $1 - 0.7}' > "$HOME/.eva/spoke_at"
+fi
+exit 0
