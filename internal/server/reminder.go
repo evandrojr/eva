@@ -14,6 +14,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os"
 	"os/exec"
@@ -75,11 +76,51 @@ func reminderText(t ScheduledTask, at time.Time) string {
 	return t.Message
 }
 
+// Nenhum lembrete dispara a partir deste horário local (não incomodar à noite).
+const reminderCutoffHour = 21
+
+// scheduleHour devolve a hora de um schedule "daily@HH:MM" ou "weekly@dia-HH:MM".
+func scheduleHour(schedule string) (int, bool) {
+	var rest string
+	switch {
+	case strings.HasPrefix(schedule, "daily@"):
+		rest = strings.TrimPrefix(schedule, "daily@")
+	case strings.HasPrefix(schedule, "weekly@"):
+		parts := strings.SplitN(strings.TrimPrefix(schedule, "weekly@"), "-", 2)
+		if len(parts) != 2 {
+			return 0, false
+		}
+		rest = parts[1]
+	default:
+		return 0, false
+	}
+	parts := strings.SplitN(rest, ":", 2)
+	if len(parts) != 2 {
+		return 0, false
+	}
+	return parseInt(parts[0]), true
+}
+
+// reminderScheduleAllowed diz se o horário do schedule respeita o limite das 21:00.
+func reminderScheduleAllowed(t ScheduledTask) bool {
+	h, ok := scheduleHour(t.Schedule)
+	return !ok || h < reminderCutoffHour
+}
+
+// reminderAfterCutoff diz se o instante (no fuso da tarefa) é 21:00 ou depois.
+func reminderAfterCutoff(t ScheduledTask, at time.Time) bool {
+	loc := time.FixedZone("local", -t.TZOffset*60)
+	return at.In(loc).Hour() >= reminderCutoffHour
+}
+
 // deliverFn é a entrega real; os testes trocam por um stub.
 var deliverFn = deliverReminder
 
 // fireReminder dispara o lembrete de uma tarefa e devolve o texto enviado.
 func (s *Scheduler) fireReminder(t ScheduledTask, now time.Time) string {
+	if reminderAfterCutoff(t, now) {
+		return fmt.Sprintf("ignorado: depois das %02d:00", reminderCutoffHour)
+	}
 	text := reminderText(t, now)
 	go deliverFn(t, text)
 	return text

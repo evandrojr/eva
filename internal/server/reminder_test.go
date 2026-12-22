@@ -87,3 +87,31 @@ func TestMessageBefore(t *testing.T) {
 		t.Errorf("texto antes: %q", got)
 	}
 }
+
+func TestReminderCutoff21h(t *testing.T) {
+	for sched, want := range map[string]bool{
+		"daily@06:00": true, "daily@20:59": true, "daily@21:00": false,
+		"daily@22:00": false, "weekly@mon-21:30": false, "weekly@mon-08:00": true, "every@2h": true,
+	} {
+		if got := reminderScheduleAllowed(ScheduledTask{Schedule: sched}); got != want {
+			t.Errorf("%s: permitido=%v, quero %v", sched, got, want)
+		}
+	}
+
+	t.Setenv("HOME", t.TempDir())
+	var sent int
+	old := deliverFn
+	deliverFn = func(ScheduledTask, string) { sent++ }
+	defer func() { deliverFn = old }()
+	s := &Scheduler{}
+	task := ScheduledTask{ID: "x", TZOffset: tz, Message: "oi"}
+	s.fireReminder(task, at(2026, 12, 21, 21, 0))
+	s.fireReminder(task, at(2026, 12, 21, 23, 30))
+	s.fireReminder(task, at(2026, 12, 22, 0, 30)) // madrugada local também vale como ok
+	// 21:00 em UTC-3 = 00:00 UTC: o fuso da tarefa é que conta.
+	s.fireReminder(task, time.Date(2026, 12, 21, 23, 0, 0, 0, time.UTC)) // 20:00 local: dispara
+	time.Sleep(50 * time.Millisecond)
+	if sent != 2 {
+		t.Errorf("envios = %d; quero 2 (00:30 e 20:00 locais)", sent)
+	}
+}
