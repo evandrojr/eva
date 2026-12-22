@@ -6,10 +6,15 @@ import (
 	"strconv"
 )
 
+// currentUserLookup é o lookup real, indireto para testar a falha do
+// user.Current() (Termux sem $USER e sem base de usuários acessível).
+var currentUserLookup = func() (*user.User, error) { return user.Current() }
+
 // currentUser nunca retorna nil. Usa user.Current(); se falhar (ex.: Termux
 // sem $USER), recorre a $USER, $LOGNAME, uid e $HOME.
 func currentUser() *user.User {
-	if u, err := user.Current(); err == nil && u != nil && u.Username != "" {
+	u, err := currentUserLookup()
+	if err == nil && u != nil && u.Username != "" {
 		return u
 	}
 	uid := strconv.Itoa(os.Getuid())
