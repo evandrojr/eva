@@ -1,6 +1,9 @@
 package server
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestVoiceMessage(t *testing.T) {
 	tests := []struct {
@@ -65,18 +68,22 @@ func TestSpeakable(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := speakable(tt.in, 10)
+			got := speakable(tt.in)
 			if got != tt.want {
 				t.Errorf("speakable(%q) = %q; quero %q", tt.in, got, tt.want)
 			}
 		})
 	}
 
-	long := "Frase um. Frase dois. Frase três. Frase quatro. Frase cinco."
-	got := speakable(long, 3)
-	want := "Frase um. Frase dois. Frase três. A resposta completa está na interface web."
-	if got != want {
-		t.Errorf("limite de frases falhou:\n got %q\nwant %q", got, want)
+	// Resposta longa é falada inteira: sem corte em 3 frases e sem remeter
+	// à interface web.
+	long := "Frase um. Frase dois. Frase três. Frase quatro. Frase cinco. Frase seis."
+	got := speakable(long)
+	if got != long {
+		t.Errorf("resposta longa foi alterada/cortada:\n got %q\nwant %q", got, long)
+	}
+	if strings.Contains(got, "interface web") {
+		t.Errorf("a fala não deve remeter à interface web: %q", got)
 	}
 }
 

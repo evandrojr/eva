@@ -30,6 +30,20 @@ func TestClassify(t *testing.T) {
 		{"fala com meu filho", LevelRecado, ""},
 		{"fala com o meu filho", LevelRecado, ""},
 		{"Boa eva, fala com o meu filho. Isto é um teste.", LevelRecado, "Isto é um teste."},
+		// "pra"/"para" sem artigo e com "mas" no início (correção/adiamento).
+		{"fala pra meu filho", LevelRecado, ""},
+		{"fala pra o meu filho", LevelRecado, ""},
+		{"fale pra meu filho que o remédio acabou", LevelRecado, "o remédio acabou"},
+		{"fala para meu filho", LevelRecado, ""},
+		{"fala pro meu filho", LevelRecado, ""},
+		{"mas fala pra meu filho", LevelRecado, ""},
+		{"mas fala para meu filho", LevelRecado, ""},
+		{"mas fala pro meu filho", LevelRecado, ""},
+		{"mas fala pra o meu filho, o remédio acabou", LevelRecado, "o remédio acabou"},
+		{"mas fala pra junior, já falei com ele", LevelRecado, "já falei com ele"},
+		{"mas fala pra meu filho. Isto é um teste.", LevelRecado, "Isto é um teste."},
+		// "mas" não é gatilho sozinho: sem recado depois, segue para o agente.
+		{"mas eu quero falar com meu filho", LevelNone, ""},
 		// conversa normal segue para o agente
 		{"que horas são", LevelNone, ""},
 		{"o gato cai da mesa nos desenhos", LevelNone, ""},

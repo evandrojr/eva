@@ -516,3 +516,6 @@ desktop (PipeWire).
 - If the LLM gateway is unavailable, the EVA still detects the wake word and
   transcribes speech, but answers that it could not process the request.
   OpenGate must be running separately; the voice pipeline depends on it.
+- Spoken replies are the agent's full answer, sanitized for speech (no
+  markdown/emojis/code), never truncated to three sentences or replaced by a
+  pointer to the Web UI; the same text is stored in the conversation.
