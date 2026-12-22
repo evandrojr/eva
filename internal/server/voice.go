@@ -723,29 +723,6 @@ var (
 	reSpace     = regexp.MustCompile(`\s+`)
 )
 
-// splitSentences divide o texto em frases após ". ! ? …" seguidos de
-// espaço. Heurística simples e sem dependências (Go regexp não tem
-// lookbehind); abreviações pontuais são aceitáveis aqui.
-func splitSentences(text string) []string {
-	var out []string
-	var cur strings.Builder
-	runes := []rune(text)
-	for i, r := range runes {
-		cur.WriteRune(r)
-		if (r == '.' || r == '!' || r == '?' || r == '…') && i+1 < len(runes) &&
-			(runes[i+1] == ' ' || runes[i+1] == '\n' || runes[i+1] == '\t') {
-			if s := strings.TrimSpace(cur.String()); s != "" {
-				out = append(out, s)
-			}
-			cur.Reset()
-		}
-	}
-	if s := strings.TrimSpace(cur.String()); s != "" {
-		out = append(out, s)
-	}
-	return out
-}
-
 // speakable converte a resposta do agente (markdown, emojis, trechos de
 // código) em texto agradável para o TTS. A resposta é falada inteira: quem
 // usa a voz não abre a interface web, então nada é cortado nem encaminhado.

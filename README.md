@@ -195,8 +195,9 @@ resposta falada (TTS local). Tudo offline, sem depender do browser.
   não é alterado
 - A resposta sai pela caixa de som com voz pt-BR (Piper, sidecar da
   instalação da Bonequinha; fallback: supertonic), já **sanitizada para
-  fala** (sem markdown/emojis/código) e limitada a 3 frases — a versão
-  completa fica na Web UI
+  fala** (sem markdown/emojis/código) e falada **por inteiro** — sem corte
+  em 3 frases e sem remeter à Web UI; a mesma resposta fica salva na
+  conversa/Web UI
 - **🔇 Parar voz** na Web UI (ou `POST /api/voice/stop`) interrompe a
   fala no meio
 - A conversa fica em `~/.eva/conversations/voz.json`, visível na Web UI,
