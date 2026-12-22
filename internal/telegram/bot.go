@@ -27,7 +27,10 @@ var ipv4Client = &http.Client{Transport: &http.Transport{
 	},
 	TLSHandshakeTimeout: 15 * time.Second,
 	IdleConnTimeout:     90 * time.Second,
-}}
+},
+	// Maior que o long-poll (30 s): sem isso uma rede travada prende o envio.
+	Timeout: 75 * time.Second,
+}
 
 var ansiRe = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
 
@@ -39,6 +42,19 @@ type Bot struct {
 	running  bool
 	cancel   context.CancelFunc
 	username string
+
+	intercept Interceptor
+}
+
+// Interceptor vê a mensagem antes dos comandos. Devolve true se tratou
+// (o handler normal não roda).
+type Interceptor func(msg *TGMessage) bool
+
+// SetInterceptor define o interceptador de mensagens.
+func (b *Bot) SetInterceptor(fn Interceptor) {
+	b.mu.Lock()
+	b.intercept = fn
+	b.mu.Unlock()
 }
 
 // Handler processes incoming messages and returns a reply.
@@ -136,6 +152,15 @@ func (b *Bot) pollLoop(ctx context.Context) {
 }
 
 func (b *Bot) processMessage(msg *TGMessage) {
+	b.mu.Lock()
+	ic := b.intercept
+	b.mu.Unlock()
+	if ic != nil && ic(msg) {
+		return
+	}
+	if msg.Text == "" && (msg.Voice != nil || msg.Audio != nil) {
+		return // áudio sem interesse para o handler de texto
+	}
 	reply := b.handler(msg.Chat.ID, msg.From.ID, msg.Text)
 	if strings.TrimSpace(reply) == "" {
 		return
@@ -259,10 +284,19 @@ type Update struct {
 }
 
 type TGMessage struct {
-	MessageID int    `json:"message_id"`
-	From      TGUser `json:"from"`
-	Chat      TGChat `json:"chat"`
-	Text      string `json:"text"`
+	MessageID int     `json:"message_id"`
+	From      TGUser  `json:"from"`
+	Chat      TGChat  `json:"chat"`
+	Text      string  `json:"text"`
+	Voice     *TGFile `json:"voice,omitempty"`
+	Audio     *TGFile `json:"audio,omitempty"`
+}
+
+// TGFile é uma mensagem de voz ou áudio.
+type TGFile struct {
+	FileID   string `json:"file_id"`
+	Duration int    `json:"duration"`
+	FileSize int    `json:"file_size"`
 }
 
 type TGUser struct {

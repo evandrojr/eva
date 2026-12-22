@@ -28,8 +28,10 @@ type Config struct {
 
 	// Destinatário (Júnior).
 	Recipient string `json:"recipient"` // @evandrojr-...:gitter.im
-	// Reserva sem Matrix: ligação e SMS para este número (não há padrão).
+	// Ligação e SMS do celular para este número (help.json; não há padrão).
 	RecipientPhone string `json:"recipient_phone,omitempty"`
+	// Chat do Telegram do Júnior; vazio = primeiro de allowed_users do telegram.json.
+	TelegramChatID int64 `json:"telegram_chat_id,omitempty"`
 
 	DeviceName string `json:"device_name,omitempty"` // "A56 da dona Zete"
 
@@ -469,10 +471,20 @@ func (c *Client) Listen(ctx context.Context, fn func(Event)) {
 
 // ── Chamada 1:1 ────────────────────────────────────────────────────────────
 
-// Invite devolve uma chamada tocando no Element do destinatário
+// CallInvite devolve uma chamada tocando no Element do destinatário
 // (m.call.invite com oferta SDP). Devolve o call_id.
 func (c *Client) CallInvite(ctx context.Context, room string, lifetime time.Duration) (string, error) {
 	callID := "eva" + newTxn()
+	if err := c.CallInviteID(ctx, room, callID, lifetime); err != nil {
+		return "", err
+	}
+	return callID, nil
+}
+
+// CallInviteID é CallInvite com um call_id já escolhido. O chamador registra
+// a chamada antes de enviar, para não perder um m.call.answer que chegue
+// antes do retorno do envio.
+func (c *Client) CallInviteID(ctx context.Context, room, callID string, lifetime time.Duration) error {
 	_, err := c.SendEvent(ctx, room, "m.call.invite", map[string]any{
 		"call_id":  callID,
 		"version":  "1",
@@ -480,10 +492,7 @@ func (c *Client) CallInvite(ctx context.Context, room string, lifetime time.Dura
 		"lifetime": lifetime.Milliseconds(),
 		"offer":    map[string]string{"type": "offer", "sdp": BuildOfferSDP()},
 	})
-	if err != nil {
-		return "", err
-	}
-	return callID, nil
+	return err
 }
 
 // CallHangup encerra (ou cancela) a chamada.

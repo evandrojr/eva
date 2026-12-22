@@ -1,48 +1,87 @@
-# Pedido de ajuda da dona Zete ao Júnior (Matrix/Element)
+# Pedido de ajuda da dona Zete ao Júnior (Telegram + ligação do celular)
 
-Dia 1. Fluxo determinístico: palavras-chave decidem o nível, o LLM não participa.
+Fluxo determinístico: palavras-chave decidem o nível, o LLM não participa. O canal é o Telegram do EVA (`@EvaMaraBot`) mais a ligação comum do celular dela. Matrix é opcional para a mensagem, mas é o caminho da chamada 1:1: na EMERGÊNCIA e na AJUDA sem resposta o bot manda `m.call.invite`; se não atender em 60 s, usa a ligação e o SMS do celular.
 
 ## O que ela diz (depois de "Oi Eva")
 
 | Nível | Frases | O que o EVA faz |
 |---|---|---|
-| RECADO | "fala com meu filho ...", "manda um recado pro Júnior ..." | Repete o recado e pergunta "Posso mandar?". Envia só com "sim" ou "pode mandar". "Não, deixa" cancela. |
-| AJUDA | "me liga", "preciso de ajuda", "não estou bem" | Envia na hora e diz "Já avisei seu filho". Sem resposta em 5 min, chama o Júnior. |
-| EMERGÊNCIA | "socorro", "caí", "estou passando mal", "dor no peito", "não consigo levantar" | Envia na hora, diz "Já avisei seu filho" e chama o Júnior pelo Element. |
+| RECADO | "fala com meu filho ...", "manda um recado pro Júnior ..." | Repete o recado e pergunta "Posso mandar?". Envia só com "sim" ou "pode mandar". Só Telegram, sem ligação. |
+| AJUDA | "me liga", "preciso de ajuda", "não estou bem" | Telegram na hora e "Já avisei seu filho". Sem resposta em 5 min, liga para o Júnior. |
+| EMERGÊNCIA | "socorro", "caí", "estou passando mal", "dor no peito", "não consigo levantar" | Telegram na hora e, em seguida, liga para o Júnior. |
 
 Emergência vence qualquer outro nível, mesmo dentro de um recado. Qualquer outra fala vai para o agente.
 
 ## O que o Júnior recebe
 
-Numa sala direta (DM) criada pelo bot: mensagem em texto puro com nível, transcrição, hora, bateria e aparelho, mais o áudio dela (só o trecho depois de "Oi Eva", WAV) como m.audio. Na emergência, e na ajuda sem resposta em 5 min, o bot manda `m.call.invite` com uma oferta SDP. Sem atendimento em 60 s ele manda `m.call.hangup` e o celular dela faz `termux-sms-send` e `termux-telephony-call` para `recipient_phone`.
+No Telegram (texto puro): nível, transcrição, hora, bateria e aparelho, mais o áudio dela como mensagem de voz (ogg/opus, gerado com `ffmpeg` ou `opusenc`; sem eles vai como arquivo WAV). A ligação é `termux-telephony-call` para `recipient_phone`.
 
-Sem internet ou sem Matrix, a emergência vai direto para SMS + ligação do celular. O 192 não é acionado no dia 1 (`emergency_192` é ignorado).
+Sem internet (Telegram falhou): SMS (`termux-sms-send`) com a transcrição. AJUDA e EMERGÊNCIA também ligam na hora. RECADO só manda SMS.
 
-Quando o Júnior escreve na sala, o EVA toca um bipe, diz "Recado do Júnior:" e lê a mensagem (termux-tts-speak, volume mínimo 80%). Escrever na sala também cancela a escalada da AJUDA e da chamada. O mesmo pedido em até 2 minutos não sai duplicado.
+O 192 não é acionado no dia 1 (`emergency_192` é ignorado).
 
-Log: `~/.eva/help_log.json` (permissão 600). API local: `GET /help/status`, `GET /help/log`, `POST /help/test` (manda só uma mensagem de teste, sem chamar nem ligar).
+## Chamada 1:1 no Matrix (dia 1)
 
-## Criar a conta do bot (o dono faz; o EVA não cria contas)
+Depois de enviar a mensagem, o bot manda `m.call.invite` com uma oferta SDP válida na sala DM com o Júnior. Na EMERGÊNCIA a chamada começa na hora; na AJUDA, depois de 5 minutos sem resposta. Se o Júnior atende (`m.call.answer`), o log fica `chamada_atendida` e não usa a reserva. Se não atender em 60 s (`call_timeout_sec`), o bot manda `m.call.hangup` (reason `timeout`) e usa a reserva: `termux-telephony-call` para `recipient_phone` e `termux-sms-send` com a transcrição, a bateria e o aparelho.
 
-1. Abra https://app.element.io (ou o Element) em uma janela anônima e crie a conta, por exemplo `eva-zete` em matrix.org. ID final: `@eva-zete:matrix.org`.
-2. Pegue o token: no Element, Configurações > Ajuda e sobre > Avançado > Token de acesso. Copie e não saia da sessão pelo botão "Sair" (isso invalida o token). Alternativa: coloque `password` no lugar de `access_token` e o EVA faz o login, grava o token e apaga a senha do arquivo.
-3. No celular dela (Termux) e/ou no notebook:
-   ```
-   mkdir -p ~/.eva
-   cp docs/matrix.json.example ~/.eva/matrix.json   # ou crie o arquivo à mão
-   chmod 600 ~/.eva/matrix.json
-   nano ~/.eva/matrix.json
-   ```
-   Preencha `access_token` (ou `password`) e `recipient_phone` (número do Júnior com +55 e DDD; não há valor padrão). Mantenha `emergency_192` como `false`.
-4. O EVA relê o arquivo sozinho (até 30 s). Confira: `curl -sk https://localhost:11333/help/status` deve mostrar `"matrix_ready": true`.
-5. Teste: `curl -sk -X POST https://localhost:11333/help/test`. O bot cria a sala e convida o Júnior. Ele aceita o convite no Element.
-6. Peça a ele para escrever uma resposta na sala e confira que o aparelho fala "Recado do Júnior: ...".
+Se não houver Matrix configurado ou o Matrix cair, a reserva é ligação + SMS na hora. O 192 não é acionado.
 
-Campos opcionais: `ajuda_escalate_sec` (300), `call_timeout_sec` (60), `dedupe_sec` (120), `disabled` (true desliga tudo).
+## Resposta do Júnior
 
-## Limites conhecidos do dia 1
+Enquanto há pedido aberto (enviado há menos de 30 min), o que o Júnior escrever ou gravar para o bot é lido pelo EVA: bipe, "Recado do Júnior:" e o texto. Áudio é transcrito antes (ffmpeg + Voxtype). A resposta cancela a escalada. Comandos (`/fale`, `/volume`...) e outros usuários não contam. Sem pedido aberto, o bot funciona como sempre.
 
-- O Element X (Android e iOS) ignora chamadas antigas (`m.call.invite`); só tocam no Element clássico (app "Element" antigo) e no Element Web/Desktop. Se o Júnior usar o Element X, a chamada não toca, e a reserva do celular entra após 60 s. Tocar no Element X exige o evento de notificação do MatrixRTC (dia 2).
-- A oferta SDP é válida, mas não há mídia: ao atender, a chamada cai logo. Basta para tocar.
+## Configuração
+
+`~/.eva/matrix.json` (permissão 600; é aqui que ficam a conta do bot, o Júnior e o número para a reserva):
+
+```json
+{
+  "homeserver": "https://matrix.org",
+  "user_id": "@eva-zete:matrix.org",
+  "access_token": "COLE_O_TOKEN_AQUI",
+  "recipient": "@evandrojr-5acfc379d73408ce4f9570f3:gitter.im",
+  "recipient_phone": "+55DDDNUMERO_DO_JUNIOR",
+  "device_name": "A56 da dona Zete",
+  "emergency_192": false
+}
+```
+
+`~/.eva/help.json` (opcional, permissão 600): tempos, aparelho e chat do Telegram do Júnior. O `recipient_phone` fica no matrix.json; o help.json não precisa ter.
+
+```json
+{
+  "device_name": "A56 da dona Zete",
+  "ajuda_escalate_sec": 300,
+  "dedupe_sec": 120
+}
+```
+
+- `telegram_chat_id` (opcional no help.json): chat do Júnior. Padrão: primeiro de `allowed_users` do `~/.eva/telegram.json`.
+- `disabled: true` desliga tudo. O número não tem valor padrão no código.
+- `~/.eva/matrix.json` é obrigatório para a chamada 1:1; sem ele o EVA usa só Telegram e a reserva do celular. Se existir e estiver pronto, o texto e o áudio também vão para a sala Matrix e respostas de texto lá também valem. Não existir não é erro para o Telegram.
+
+## Conta do bot (dono)
+
+1. Criar uma conta no matrix.org (por exemplo `@eva-zete:matrix.org`), aceitando os termos.
+2. Copiar o access token: Element > Configurações > Ajuda e sobre > Avançado > Access token. Em vez do token, dá para colocar `password` no matrix.json: o EVA faz o login, grava o token e apaga a senha do arquivo.
+3. Preencher `homeserver`, `user_id`, `recipient` (o Júnior), `recipient_phone` (número do Júnior, sem valor inventado) e `device_name`; `chmod 600 ~/.eva/matrix.json`.
+4. Conferir com `curl -sk https://localhost:11333/help/status`, que deve mostrar `matrix_ready: true`.
+5. Testar com `curl -sk -X POST https://localhost:11333/help/test?level=recado`: manda só uma mensagem, sem chamar nem ligar. AJUDA e EMERGÊNCIA usam o fluxo real (a emergência liga o celular do Júnior após 60 s sem atendimento); use com cuidado.
+
+## Limitações
+
+- A chamada é só para tocar: o SDP é válido, mas não há mídia; ao atender, a chamada cai. Áudio ao vivo fica para o dia 2.
+- Element X ignora `m.call.invite`; só Element clássico/Web tocam. Se o Júnior usa Element X, a reserva do celular entra depois de 60 s. Para tocar no Element X é preciso o evento de notificação MatrixRTC (dia 2).
+- O homeserver gitter.im é SSO-only e com registro desligado: o bot não pode ser conta gitter.im, mas pode convidar o Júnior de uma conta matrix.org. Confirme com ele que a conta recebe convite, mensagem e chamada 1:1 no Element; se não, crie uma conta matrix.org para ele.
+
+## API local
+
+- `GET /help/status`, `GET /help/log`.
+- `POST /help/test?level=recado|ajuda|emergencia` (padrão `recado`) roda o fluxo real com a frase "teste do EVA, pode ignorar". AJUDA liga após a espera e EMERGÊNCIA liga na hora.
+
+Log: `~/.eva/help_log.json` (permissão 600). O mesmo pedido em até 2 minutos não sai duplicado.
+
+## Limites
+
 - O ouvido segue aberto por 10 s depois do "Posso mandar?", e "Oi Eva, sim" também funciona.
-- Sem localização e sem criptografia ponta a ponta (a sala é sem E2EE; o bot não é um cliente cifrado).
+- Sem localização. O Telegram do bot não é cifrado ponta a ponta.
