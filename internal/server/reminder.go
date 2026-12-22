@@ -5,7 +5,8 @@ package server
 // Uma tarefa com "kind":"reminder" não chama o LLM: ao chegar a hora, o EVA
 // mostra uma notificação (termux-notification no Termux, notify-send no
 // desktop), toca um aviso sonoro e fala o texto (TTS do EVA, se a voz estiver
-// ligada). Não pergunta nem espera confirmação.
+// ligada). O lembrete é enviado uma única vez: não pede confirmação nem
+// repete. O histórico fica em ~/.eva/reminders_log.json.
 //
 // Janela de datas: start_date (AAAA-MM-DD) + days. O lembrete só dispara de
 // start_date até start_date+days-1 (inclusive). Depois disso usa message_after
@@ -14,13 +15,21 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+)
+
+const (
+	reminderLogMax = 500
 )
 
 // reminderWindow devolve o início do primeiro dia (00:00) e o instante em que
@@ -113,20 +122,103 @@ func reminderAfterCutoff(t ScheduledTask, at time.Time) bool {
 	return at.In(loc).Hour() >= reminderCutoffHour
 }
 
-// deliverFn é a entrega real; os testes trocam por um stub.
-var deliverFn = deliverReminder
+// ── Estado e log ────────────────────────────────────────────────────────────
 
-// fireReminder dispara o lembrete de uma tarefa e devolve o texto enviado.
+type ReminderLogEntry struct {
+	TaskID  string `json:"task_id"`
+	Name    string `json:"name"`
+	Message string `json:"message"`
+	SentAt  string `json:"sent_at"`
+	Retries int    `json:"retries"`
+	Status  string `json:"status"` // enviado | tomou | sem_resposta
+	AckedAt string `json:"acked_at,omitempty"`
+}
+
+var (
+	reminderMu sync.Mutex
+	// webPort é a porta HTTP local do EVA.
+	webPort = "11333"
+	// deliverFn é a entrega real; os testes trocam por um stub.
+	deliverFn = deliverReminder
+)
+
+func reminderLogPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".eva", "reminders_log.json")
+}
+
+func loadReminderLog() []ReminderLogEntry {
+	data, err := os.ReadFile(reminderLogPath())
+	if err != nil {
+		return nil
+	}
+	var e []ReminderLogEntry
+	json.Unmarshal(data, &e)
+	return e
+}
+
+// updateReminderLog altera o log sob lock; fn recebe o log inteiro.
+// Chamar com reminderMu já tomado.
+func updateReminderLog(fn func([]ReminderLogEntry) []ReminderLogEntry) {
+	entries := fn(loadReminderLog())
+	if len(entries) > reminderLogMax {
+		entries = entries[len(entries)-reminderLogMax:]
+	}
+	data, _ := json.MarshalIndent(entries, "", "  ")
+	os.MkdirAll(filepath.Dir(reminderLogPath()), 0755)
+	os.WriteFile(reminderLogPath(), data, 0644)
+}
+
+// ── Disparo ─────────────────────────────────────────────────────────────────
+
+// fireReminder dispara o lembrete de uma tarefa uma única vez.
 func (s *Scheduler) fireReminder(t ScheduledTask, now time.Time) string {
 	if reminderAfterCutoff(t, now) {
 		return fmt.Sprintf("ignorado: depois das %02d:00", reminderCutoffHour)
 	}
 	text := reminderText(t, now)
+	sentAt := now.Format(time.RFC3339)
+
+	reminderMu.Lock()
+	updateReminderLog(func(es []ReminderLogEntry) []ReminderLogEntry {
+		return append(es, ReminderLogEntry{TaskID: t.ID, Name: t.Name, Message: text, SentAt: sentAt, Status: "enviado"})
+	})
+	reminderMu.Unlock()
+
 	go deliverFn(t, text)
 	return text
 }
 
+// AckReminder registra manualmente que um lembrete foi atendido (opcional;
+// não é pedido ao usuário). Aceita o id da tarefa.
+func AckReminder(id string) bool {
+	reminderMu.Lock()
+	defer reminderMu.Unlock()
+	acked := time.Now().Format(time.RFC3339)
+	found := false
+	updateReminderLog(func(es []ReminderLogEntry) []ReminderLogEntry {
+		for i := len(es) - 1; i >= 0; i-- {
+			if es[i].TaskID == id {
+				es[i].Status = "tomou"
+				es[i].AckedAt = acked
+				found = true
+				break
+			}
+		}
+		return es
+	})
+	return found
+}
+
 // ── Entrega (notificação + som + voz) ───────────────────────────────────────
+
+func notifID(t ScheduledTask) string {
+	h := 0
+	for _, c := range t.ID {
+		h = (h*31 + int(c)) % 100000
+	}
+	return strconv.Itoa(9000 + h)
+}
 
 func runCmd(timeout time.Duration, name string, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -184,7 +276,7 @@ func deliverReminder(t ScheduledTask, text string) {
 
 	if hasCmd("termux-notification") { // Termux (celular)
 		args := []string{
-			"--title", title, "--content", text,
+			"--id", notifID(t), "--title", title, "--content", text,
 			"--priority", "max",
 			"--sound", "--vibrate", "800,400,800,400,800",
 		}
@@ -239,4 +331,30 @@ func playReminderChime() {
 		}
 		return
 	}
+}
+
+// ── HTTP ────────────────────────────────────────────────────────────────────
+
+func registerReminderHandlers() {
+	http.HandleFunc("/scheduler/ack", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != "POST" && r.Method != "GET" {
+			http.Error(w, "method not allowed", 405)
+			return
+		}
+		id := r.URL.Query().Get("id")
+		if id == "" {
+			http.Error(w, "id obrigatório", 400)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"ok": AckReminder(id)})
+	})
+	http.HandleFunc("/scheduler/reminders", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		es := loadReminderLog()
+		if es == nil {
+			es = []ReminderLogEntry{}
+		}
+		json.NewEncoder(w).Encode(es)
+	})
 }

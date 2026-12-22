@@ -1966,6 +1966,7 @@ func tryStartTelegramBot() bool {
 	handler := telegram.NewCommandHandler(nil, cfg.AllowedUsers, agentFn, nil)
 	handler.SetSpeakFn(telegramSpeakFn)
 	handler.SetVolumeFn(volumeCommand)
+	handler.SetRemindersFn(remindersCommand)
 	bot := telegram.New(cfg.Token, handler.Handle)
 	bot.SetInterceptor(telegramHelpInterceptor)
 	uname, err := bot.TestConnection()
@@ -2076,6 +2077,7 @@ func registerTelegramHandlers() {
 		handler := telegram.NewCommandHandler(nil, cfg.AllowedUsers, agentFn, nil)
 		handler.SetSpeakFn(telegramSpeakFn)
 		handler.SetVolumeFn(volumeCommand)
+		handler.SetRemindersFn(remindersCommand)
 		bot := telegram.New(cfg.Token, handler.Handle)
 		bot.SetInterceptor(telegramHelpInterceptor)
 

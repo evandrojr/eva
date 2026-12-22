@@ -17,10 +17,14 @@ type CommandHandler struct {
 	workspaceSwitchFn func(chatID int64, name string) string
 	speakFn           func(text string) string
 	volumeFn          func(arg string) string
+	remindersFn       func(on bool) string
 }
 
 // SetVolumeFn define a função do comando /volume (arg vazio mostra o atual).
 func (h *CommandHandler) SetVolumeFn(fn func(arg string) string) { h.volumeFn = fn }
+
+// SetRemindersFn define a função dos comandos /lembretes-on e /lembretes-off.
+func (h *CommandHandler) SetRemindersFn(fn func(on bool) string) { h.remindersFn = fn }
 
 // SetSpeakFn define a função que fala o texto em voz alta no dispositivo
 // (comando /fale). Ela deve retornar rápido; a reprodução roda em segundo plano.
@@ -93,6 +97,8 @@ func (h *CommandHandler) Handle(chatID int64, userID int64, text string) string 
 			"/workspace nome — mudar workspace\n" +
 			"/fale seu texto — fala o texto em voz alta no celular\n" +
 			"/volume [0-100|+|-] — ver ou ajustar o volume\n" +
+			"/lembretes-off — desligar os avisos de lembrete\n" +
+			"/lembretes-on — ligar os avisos de lembrete\n" +
 			"/status — status atual\n" +
 			"Qualquer texto — enviar para Eva"
 
@@ -112,6 +118,18 @@ func (h *CommandHandler) Handle(chatID int64, userID int64, text string) string 
 			return "Volume não disponível."
 		}
 		return h.volumeFn(arg)
+
+	case isCmd(text, "/lembretes-off"):
+		if h.remindersFn == nil {
+			return "Lembretes não disponível."
+		}
+		return h.remindersFn(false)
+
+	case isCmd(text, "/lembretes-on"):
+		if h.remindersFn == nil {
+			return "Lembretes não disponível."
+		}
+		return h.remindersFn(true)
 
 	case text == "/new":
 		return fmt.Sprintf("✅ Nova conversa iniciada. ID: %d", chatID)

@@ -362,7 +362,7 @@ Available tools:
 - websearch: Search the web. Firecrawl is the default engine (configure your API key in the Web UI for best results). Use "fresh": true for current/live results (news, weather, etc). When no Firecrawl key is configured, falls back to DuckDuckGo. Example: {"query": "...", "fresh": true}
 - webfetch: Fetch a URL. Example: {"url": "https://..."}
 - send_telegram: Send a message to your Telegram bot. The bot must be configured in the web interface. Example: {"message": "task completed"}
-- reminders: Consultar e confirmar os lembretes do agendador (remédios, horários, histórico). Actions: list, history, ack. Example: {"action": "list"} or {"action": "ack", "id": "mae-08h"}
+- reminders: Consultar os lembretes do agendador (remédios, horários, histórico). Actions: list, history, ack (opcional). Example: {"action": "list"} or {"action": "ack", "id": "mae-08h"}
 - execute: Run commands or manage files. Example: {"commands": [{"type": "bash", "command": "uname -a"}]}
 - browser_list_elements: List all interactive elements with CSS selectors. Call AFTER navigating to discover clickable elements.
 - browser_navigate: Navigate to a URL. Example: {"url":"https://example.com"}
@@ -476,14 +476,14 @@ var tools = []map[string]any{
 		"type": "function",
 		"function": map[string]any{
 			"name":        "reminders",
-			"description": "Consultar os lembretes do agendador do EVA (remédios, compromissos): listar lembretes ativos e próximos horários, ver histórico recente e confirmar que um lembrete já foi tomado.",
+			"description": "Consultar os lembretes do agendador do EVA (remédios, compromissos): listar lembretes ativos e próximos horários, ver histórico recente e, opcionalmente, registrar um \"já tomei\" dito espontaneamente pelo usuário.",
 			"parameters": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"action": map[string]any{
 						"type":        "string",
 						"enum":        []string{"list", "history", "ack"},
-						"description": "list (padrão): lembretes cadastrados e próximos horários; history: envios/confirmações recentes; ack: marcar o lembrete id como já tomado",
+						"description": "list (padrão): lembretes cadastrados e próximos horários; history: envios recentes; ack: registrar que o usuário disse que já tomou (não pergunte)",
 					},
 					"id": map[string]any{
 						"type":        "string",
@@ -945,9 +945,10 @@ func (a *Agent) Execute(task string, goalMode bool) error {
 	if a.cfg.RemindersContext != nil {
 		if rem := strings.TrimSpace(a.cfg.RemindersContext()); rem != "" {
 			systemPrompt += "\n\n## Lembretes do agendador (dados atuais)\n" +
-				"Você tem acesso direto aos lembretes abaixo (remédios, horários, confirmações). " +
+				"Você tem acesso direto aos lembretes abaixo (remédios, horários). " +
 				"Quando perguntarem sobre lembretes, remédios ou próximos horários, responda com base neles; " +
-				"não diga que não sabe. Para dados atualizados ou para confirmar que já tomou, use a ferramenta reminders.\n\n" + rem
+				"não diga que não sabe. Para dados atualizados, use a ferramenta reminders. " +
+				"Os lembretes são apenas informativos: não pergunte se o remédio já foi tomado.\n\n" + rem
 		}
 	}
 

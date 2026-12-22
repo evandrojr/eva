@@ -76,6 +76,45 @@ func TestReminderText(t *testing.T) {
 	}
 }
 
+func TestReminderFiresOnceWithoutAskingConfirmation(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	old := deliverFn
+	sent := make(chan string, 4)
+	deliverFn = func(_ ScheduledTask, text string) { sent <- text }
+	defer func() { deliverFn = old }()
+
+	s := &Scheduler{}
+	task := ScheduledTask{ID: "r1", Name: "8h", TZOffset: tz, Message: "Zete, são 8 horas.",
+		MaxRetries: 3, RetryMinutes: 1}
+	now := at(2026, 12, 21, 8, 0)
+	s.fireReminder(task, now)
+
+	select {
+	case got := <-sent:
+		if got != "Zete, são 8 horas." {
+			t.Fatalf("texto inesperado: %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("lembrete não entregue")
+	}
+	// Mesmo com max_retries configurado, não há segunda cobrança.
+	select {
+	case extra := <-sent:
+		t.Fatalf("envio extra inesperado: %q", extra)
+	case <-time.After(150 * time.Millisecond):
+	}
+	if es := loadReminderLog(); len(es) != 1 || es[0].Status != "enviado" || es[0].Retries != 0 {
+		t.Fatalf("log: %+v", es)
+	}
+	// "Já tomei" espontâneo (ferramenta/ack) continua registrável, sem ser pedido.
+	if !AckReminder("r1") {
+		t.Fatal("ack opcional falhou")
+	}
+	if es := loadReminderLog(); es[0].Status != "tomou" {
+		t.Fatalf("log após ack: %+v", es)
+	}
+}
+
 func TestMessageBefore(t *testing.T) {
 	task := ScheduledTask{Schedule: "daily@20:00", TZOffset: tz, Message: "completo", MessageBefore: "antes",
 		MessageAfter: "depois", StartDate: "2026-12-21", Days: 5}

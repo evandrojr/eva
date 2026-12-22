@@ -34,6 +34,8 @@ type ScheduledTask struct {
 	MessageAfter  string `json:"message_after,omitempty"`  // texto depois da janela (vazio = para)
 	StartDate     string `json:"start_date,omitempty"`     // AAAA-MM-DD, primeiro dia
 	Days          int    `json:"days,omitempty"`           // dias de duração a partir de start_date (0 = sem fim)
+	RetryMinutes  int    `json:"retry_minutes,omitempty"`  // compatibilidade (não usado: sem repetição)
+	MaxRetries    int    `json:"max_retries,omitempty"`    // compatibilidade (não usado: sem repetição)
 }
 
 type Scheduler struct {
@@ -235,6 +237,7 @@ func (s *Scheduler) check() {
 
 	now := time.Now()
 	updated := false
+	remindersOn := remindersEnabled()
 
 	for i := range tasks {
 		if !tasks[i].Enabled || tasks[i].NextRun == "" {
@@ -246,6 +249,13 @@ func (s *Scheduler) check() {
 		}
 
 		if tasks[i].Kind == "reminder" {
+			if !remindersOn {
+				// Desligado: pula o disparo e mantém o próximo horário no futuro,
+				// para não despejar lembretes atrasados ao religar.
+				tasks[i].NextRun = taskNextRun(tasks[i], now)
+				updated = true
+				continue
+			}
 			tasks[i].LastRun = now.Format(time.RFC3339)
 			tasks[i].LastResult = truncate(s.fireReminder(tasks[i], now), 500)
 			tasks[i].LastError = ""
@@ -413,8 +423,9 @@ func registerSchedulerHandlers() {
 			globalScheduler.mu.Unlock()
 		}
 		json.NewEncoder(w).Encode(map[string]any{
-			"running": running,
-			"tasks":   getSchedulerTasks(),
+			"running":           running,
+			"reminders_enabled": remindersEnabled(),
+			"tasks":             getSchedulerTasks(),
 		})
 	})
 

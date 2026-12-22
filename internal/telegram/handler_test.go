@@ -50,3 +50,45 @@ func TestHandleFaleEAcesso(t *testing.T) {
 		t.Errorf("lista vazia deveria negar: %q", got)
 	}
 }
+
+func TestHandleRemindersToggle(t *testing.T) {
+	var calls []bool
+	h := NewCommandHandler(nil, []int64{1}, nil, nil)
+	h.SetRemindersFn(func(on bool) string {
+		calls = append(calls, on)
+		if on {
+			return "ligados"
+		}
+		return "desligados"
+	})
+
+	if got := h.Handle(1, 1, "/lembretes-off"); got != "desligados" {
+		t.Errorf("/lembretes-off: %q", got)
+	}
+	if got := h.Handle(1, 1, "/lembretes-on"); got != "ligados" {
+		t.Errorf("/lembretes-on: %q", got)
+	}
+	if got := h.Handle(1, 1, "/lembretes-off@EvaMaraBot"); got != "desligados" {
+		t.Errorf("/lembretes-off@Bot: %q", got)
+	}
+	if got := h.Handle(1, 1, "/lembretes-on@EvaMaraBot"); got != "ligados" {
+		t.Errorf("/lembretes-on@Bot: %q", got)
+	}
+	want := []bool{false, true, false, true}
+	if len(calls) != len(want) {
+		t.Fatalf("chamadas: %v", calls)
+	}
+	for i := range want {
+		if calls[i] != want[i] {
+			t.Fatalf("chamadas: %v; quer %v", calls, want)
+		}
+	}
+
+	if got := h.Handle(2, 2, "/lembretes-off"); got == "desligados" {
+		t.Errorf("usuário não autorizado conseguiu desligar: %q", got)
+	}
+	off := NewCommandHandler(nil, []int64{1}, nil, nil)
+	if got := off.Handle(1, 1, "/lembretes-off"); got != "Lembretes não disponível." {
+		t.Errorf("sem função deveria avisar: %q", got)
+	}
+}

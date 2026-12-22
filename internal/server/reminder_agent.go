@@ -3,13 +3,13 @@ package server
 // Acesso do agente aos lembretes do agendador.
 //
 // O agente recebe, em cada execução, um resumo dos lembretes cadastrados
-// (próximo disparo, mensagem, pendências e histórico recente) injetado no
-// system prompt, além da ferramenta "reminders" para consultar dados
-// atualizados (list/history) e confirmar que o lembrete já foi tomado (ack).
+// (próximo disparo, mensagem e histórico recente) injetado no system prompt,
+// além da ferramenta "reminders" para consultar dados atualizados
+// (list/history) e, opcionalmente, registrar um "já tomei" espontâneo (ack).
+// O EVA não pergunta se o lembrete foi tomado.
 
 import (
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -141,48 +141,15 @@ func formatReminderTask(t ScheduledTask) string {
 	return b.String()
 }
 
-func pendingReminderSnapshots() []pendingReminder {
-	reminderMu.Lock()
-	defer reminderMu.Unlock()
-	out := make([]pendingReminder, 0, len(pendingRems))
-	for _, p := range pendingRems {
-		out = append(out, *p)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].due.Before(out[j].due) })
-	return out
-}
-
-func pendingReminderText(tzOffset int) string {
-	ps := pendingReminderSnapshots()
-	if len(ps) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	for _, p := range ps {
-		name := p.task.Name
-		if name == "" {
-			name = p.task.ID
-		}
-		fmt.Fprintf(&b, "- [%s] %s | enviado: %s | nova cobrança: %s | repetições: %d | texto: %s\n",
-			p.task.ID, name,
-			formatReminderTime(p.sentAt, tzOffset),
-			formatReminderTime(p.due.Format(time.RFC3339), tzOffset),
-			p.retries, p.text)
-	}
-	return b.String()
-}
-
 func reminderStatusText(status, ackedAt string, tzOffset int) string {
 	switch status {
 	case "tomou":
 		if ackedAt != "" {
-			return "confirmado como tomado em " + formatReminderTime(ackedAt, tzOffset)
+			return "registrado como tomado em " + formatReminderTime(ackedAt, tzOffset)
 		}
-		return "confirmado como tomado"
-	case "sem_resposta":
-		return "sem resposta (não confirmado)"
-	case "enviado":
-		return "enviado, aguardando confirmação"
+		return "registrado como tomado"
+	case "sem_resposta", "enviado":
+		return "enviado"
 	default:
 		if status == "" {
 			return "registrado"
@@ -241,7 +208,12 @@ func reminderContextForAgent() string {
 	loc := time.FixedZone("local", -offset*60)
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Agora: %s (%s)\n\n", time.Now().In(loc).Format("02/01/2006 15:04"), tzLabel(offset))
+	fmt.Fprintf(&b, "Agora: %s (%s)\n", time.Now().In(loc).Format("02/01/2006 15:04"), tzLabel(offset))
+	if remindersEnabled() {
+		b.WriteString("Avisos automáticos de lembrete: ligados.\n\n")
+	} else {
+		b.WriteString("Avisos automáticos de lembrete: DESLIGADOS (/lembretes-on no Telegram para religar).\n\n")
+	}
 
 	if len(tasks) == 0 {
 		b.WriteString("## Lembretes cadastrados\nNenhum lembrete cadastrado no agendador.\n")
@@ -250,11 +222,6 @@ func reminderContextForAgent() string {
 		for _, t := range tasks {
 			b.WriteString(formatReminderTask(t))
 		}
-	}
-
-	if pending := pendingReminderText(offset); pending != "" {
-		b.WriteString("\n## Aguardando confirmação (\"já tomei\")\n")
-		b.WriteString(pending)
 	}
 
 	history := reminderHistoryText(8, tasks)
@@ -284,16 +251,17 @@ func reminderToolForAgent(args map[string]any) (string, error) {
 		var b strings.Builder
 		fmt.Fprintf(&b, "Lembretes do agendador (agora: %s, %s):\n",
 			time.Now().In(time.FixedZone("local", -offset*60)).Format("02/01/2006 15:04"), tzLabel(offset))
+		if remindersEnabled() {
+			b.WriteString("Avisos automáticos: ligados.\n")
+		} else {
+			b.WriteString("Avisos automáticos: DESLIGADOS.\n")
+		}
 		if len(tasks) == 0 {
 			b.WriteString("Nenhum lembrete cadastrado.\n")
 		} else {
 			for _, t := range tasks {
 				b.WriteString(formatReminderTask(t))
 			}
-		}
-		if pending := pendingReminderText(offset); pending != "" {
-			b.WriteString("\nAguardando confirmação (\"já tomei\"):\n")
-			b.WriteString(pending)
 		}
 		return strings.TrimRight(b.String(), "\n"), nil
 
@@ -337,7 +305,7 @@ func reminderToolForAgent(args map[string]any) (string, error) {
 				seen[e.TaskID] = true
 			}
 		}
-		return fmt.Sprintf("Não há lembrete pendente ou sem resposta com id %q para confirmar. IDs conhecidos: %s",
+		return fmt.Sprintf("Não há lembrete com id %q no histórico para registrar como tomado. IDs conhecidos: %s",
 			id, strings.Join(ids, ", ")), nil
 
 	default:

@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func setupReminderAgentTest(t *testing.T) ([]ScheduledTask, func()) {
@@ -48,23 +47,9 @@ func setupReminderAgentTest(t *testing.T) ([]ScheduledTask, func()) {
 
 	oldScheduler := globalScheduler
 	globalScheduler = &Scheduler{tasks: tasks}
-	reminderMu.Lock()
-	pendingRems = map[string]*pendingReminder{
-		"mae-12h": {
-			task:    tasks[1],
-			text:    "Zete, são 12 horas.",
-			due:     time.Date(2026, 12, 21, 12, 10, 0, 0, time.FixedZone("brt", -3*3600)),
-			retries: 0,
-			sentAt:  "2026-12-21T15:00:00Z",
-		},
-	}
-	reminderMu.Unlock()
 
 	return tasks, func() {
 		globalScheduler = oldScheduler
-		reminderMu.Lock()
-		pendingRems = map[string]*pendingReminder{}
-		reminderMu.Unlock()
 	}
 }
 
@@ -78,11 +63,16 @@ func TestReminderContextForAgent(t *testing.T) {
 		"todos os dias às 06:00", "22/12/2026 06:00",
 		"Zete, bom dia! São 6 horas.",
 		"mae-12h", "janela: de 21/12/2026 a 25/12/2026 (5 dias)",
-		"Aguardando confirmação", "Histórico recente",
-		"sem resposta", "21/12/2026 12:00",
+		"Avisos automáticos de lembrete: ligados",
+		"Histórico recente", "enviado", "21/12/2026 12:00",
 	} {
 		if !strings.Contains(ctx, want) {
 			t.Errorf("contexto de lembretes não contém %q:\n%s", want, ctx)
+		}
+	}
+	for _, forbid := range []string{"Aguardando confirmação", "aguardando confirmação", "não confirmado"} {
+		if strings.Contains(ctx, forbid) {
+			t.Errorf("contexto não deveria conter %q:\n%s", forbid, ctx)
 		}
 	}
 }
@@ -95,7 +85,7 @@ func TestReminderToolListAndHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"mae-06h", "mae-12h", "Aguardando confirmação", "próximo: 22/12/2026 06:00"} {
+	for _, want := range []string{"mae-06h", "mae-12h", "Avisos automáticos: ligados", "próximo: 22/12/2026 06:00"} {
 		if !strings.Contains(list, want) {
 			t.Errorf("list não contém %q:\n%s", want, list)
 		}
@@ -105,7 +95,7 @@ func TestReminderToolListAndHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(hist, "mae-12h") || !strings.Contains(hist, "sem resposta") {
+	if !strings.Contains(hist, "mae-12h") || !strings.Contains(hist, "status: enviado") {
 		t.Errorf("history inesperado:\n%s", hist)
 	}
 }
