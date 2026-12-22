@@ -73,15 +73,21 @@ type pendingRecado struct {
 	stays     int
 }
 
+type callTrack struct {
+	id       string
+	answered chan struct{}
+}
+
 type helpManager struct {
-	mu      sync.Mutex // estado em memória e log
-	cfg     help.Config
-	client  *help.Client
-	pending *pendingRecado
-	recent  map[string]time.Time
-	acks    map[string]chan string // id -> canal preenchido quando o Júnior responde
-	seen    map[string]bool        // event_ids já tratados
-	lastWak time.Time
+	mu          sync.Mutex // estado em memória e log
+	cfg         help.Config
+	client      *help.Client
+	pending     *pendingRecado
+	recent      map[string]time.Time
+	acks        map[string]chan string // id -> canal preenchido quando o Júnior responde
+	seen        map[string]bool        // event_ids já tratados
+	activeCalls map[string]*callTrack  // chamadas 1:1 em andamento, por call_id
+	lastWak     time.Time
 
 	listenCancel context.CancelFunc
 	listenCfg    help.Config
@@ -112,21 +118,22 @@ var theHelp = newHelpManager()
 func newHelpManager() *helpManager {
 	home, _ := os.UserHomeDir()
 	m := &helpManager{
-		recent:     map[string]time.Time{},
-		acks:       map[string]chan string{},
-		seen:       map[string]bool{},
-		now:        time.Now,
-		run:        helpRun,
-		speak:      helpSpeak,
-		beep:       helpBeep,
-		has:        hasCmd,
-		logPath:    filepath.Join(home, ".eva", "help_log.json"),
-		cfgPath:    help.ConfigPath(),
-		helpPath:   help.HelpConfigPath(),
-		telegram:   defaultTelegramSender,
-		encodeOgg:  encodeOggOpus,
-		transcribe: transcribeOgg,
-		statePath:  filepath.Join(home, ".eva", "matrix_state.json"),
+		recent:      map[string]time.Time{},
+		acks:        map[string]chan string{},
+		seen:        map[string]bool{},
+		activeCalls: map[string]*callTrack{},
+		now:         time.Now,
+		run:         helpRun,
+		speak:       helpSpeak,
+		beep:        helpBeep,
+		has:         hasCmd,
+		logPath:     filepath.Join(home, ".eva", "help_log.json"),
+		cfgPath:     help.ConfigPath(),
+		helpPath:    help.HelpConfigPath(),
+		telegram:    defaultTelegramSender,
+		encodeOgg:   encodeOggOpus,
+		transcribe:  transcribeOgg,
+		statePath:   filepath.Join(home, ".eva", "matrix_state.json"),
 	}
 	return m
 }
@@ -501,7 +508,11 @@ func (m *helpManager) deliver(e HelpLogEntry, level help.Level, pcm []int16, rat
 	case help.LevelRecado:
 		return
 	case help.LevelEmergency:
-		m.phoneFallback(cfg, e, false, true)
+		// Chamada Matrix primeiro; se não atender em 60 s (ou se não houver
+		// Matrix), a reserva é ligação + SMS no celular.
+		if out := m.callMatrix(cfg, cl, e, m.callTimeout(cfg), ack); out != callAnswered && out != callReplied {
+			m.phoneFallback(cfg, e, true, true)
+		}
 		return
 	}
 
@@ -515,8 +526,10 @@ func (m *helpManager) deliver(e HelpLogEntry, level help.Level, pcm []int16, rat
 	case how := <-ack:
 		m.event(e.ID, "respondido", "Júnior respondeu ("+how+")")
 	case <-time.After(wait):
-		m.event(e.ID, "", "sem resposta em "+wait.String()+": ligando")
-		m.phoneFallback(cfg, e, false, true)
+		m.event(e.ID, "", "sem resposta em "+wait.String()+": chamando")
+		if out := m.callMatrix(cfg, cl, e, m.callTimeout(cfg), ack); out != callAnswered && out != callReplied {
+			m.phoneFallback(cfg, e, true, true)
+		}
 	}
 }
 
@@ -618,6 +631,79 @@ func (m *helpManager) phoneFallback(cfg help.Config, e HelpLogEntry, sms, call b
 		} else {
 			m.event(e.ID, "falhou", "ligação indisponível (sem termux-telephony-call)")
 		}
+	}
+}
+
+// ── Chamada 1:1 no Matrix ───────────────────────────────────────────────────
+
+type callOutcome int
+
+const (
+	callUnavailable callOutcome = iota
+	callTimeout
+	callAnswered
+	callReplied
+)
+
+// callMatrix envia m.call.invite e espera o m.call.answer do Júnior por até
+// timeout. Em timeout manda m.call.hangup. Se o Júnior responder antes
+// (ack do Telegram/Matrix), encerra a chamada e devolve callReplied.
+func (m *helpManager) callMatrix(cfg help.Config, cl *help.Client, e HelpLogEntry, timeout time.Duration, stop <-chan string) callOutcome {
+	if cl == nil || !cfg.MatrixReady() {
+		return callUnavailable
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	room, err := cl.RoomID(ctx)
+	cancel()
+	if err != nil {
+		m.event(e.ID, "", "Matrix: sala indisponível para chamada: "+err.Error())
+		return callUnavailable
+	}
+	callID := m.newID()
+	ans := make(chan struct{}, 1)
+	m.mu.Lock()
+	if m.activeCalls == nil {
+		m.activeCalls = map[string]*callTrack{}
+	}
+	m.activeCalls[callID] = &callTrack{id: callID, answered: ans}
+	m.mu.Unlock()
+	sendCtx, sendCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	err = cl.CallInviteID(sendCtx, room, callID, timeout)
+	sendCancel()
+	if err != nil {
+		m.mu.Lock()
+		delete(m.activeCalls, callID)
+		m.mu.Unlock()
+		m.event(e.ID, "", "Matrix: convite de chamada falhou: "+err.Error())
+		return callUnavailable
+	}
+	m.patch(e.ID, func(x *HelpLogEntry) { x.CallID = callID })
+	m.event(e.ID, "", "convite de chamada enviado ("+callID+")")
+	defer func() {
+		m.mu.Lock()
+		delete(m.activeCalls, callID)
+		m.mu.Unlock()
+	}()
+	select {
+	case <-ans:
+		m.event(e.ID, "chamada_atendida", "Júnior atendeu a chamada")
+		return callAnswered
+	case how := <-stop:
+		m.hangupCall(e, cl, room, callID, "user")
+		m.event(e.ID, "respondido", "Júnior respondeu durante a chamada ("+how+")")
+		return callReplied
+	case <-time.After(timeout):
+		m.event(e.ID, "", "sem atendimento em "+timeout.String()+": encerrando chamada")
+		m.hangupCall(e, cl, room, callID, "timeout")
+		return callTimeout
+	}
+}
+
+func (m *helpManager) hangupCall(e HelpLogEntry, cl *help.Client, room, callID, reason string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := cl.CallHangup(ctx, room, callID, reason); err != nil {
+		m.event(e.ID, "", "hangup da chamada falhou: "+err.Error())
 	}
 }
 
@@ -726,6 +812,22 @@ func (m *helpManager) onEvent(ev help.Event) {
 		m.seen = map[string]bool{ev.ID: true}
 	}
 	m.mu.Unlock()
+
+	// Resposta à nossa chamada: libera a espera do callMatrix.
+	if ev.Type == "m.call.answer" {
+		m.mu.Lock()
+		if m.activeCalls != nil {
+			if ct := m.activeCalls[ev.CallID]; ct != nil {
+				select {
+				case ct.answered <- struct{}{}:
+				default:
+				}
+				delete(m.activeCalls, ev.CallID)
+			}
+		}
+		m.mu.Unlock()
+		return
+	}
 
 	if ev.Type != "m.room.message" || (ev.MsgType != "m.text" && ev.MsgType != "m.emote") {
 		return
