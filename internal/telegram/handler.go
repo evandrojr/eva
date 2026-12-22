@@ -2,7 +2,10 @@ package telegram
 
 import (
 	"fmt"
+	"log"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // CommandHandler routes Telegram commands and plain messages.
@@ -38,15 +41,30 @@ func parseCmd(text, cmd string) (string, bool) {
 	}
 	rest := strings.TrimPrefix(text, cmd)
 	if strings.HasPrefix(rest, "@") {
-		i := strings.IndexAny(rest, " \t\n")
+		i := strings.IndexFunc(rest, unicode.IsSpace)
 		if i < 0 {
 			return "", true
 		}
 		rest = rest[i:]
-	} else if rest != "" && !strings.ContainsAny(rest[:1], " \t\n") {
+	} else if r, _ := utf8.DecodeRuneInString(rest); rest != "" && !unicode.IsSpace(r) {
 		return "", false // ex.: /faleconosco
 	}
 	return strings.TrimSpace(rest), true
+}
+
+// normalizeText remove caracteres invisíveis (zero-width, marcas de direção,
+// BOM) que teclados de celular inserem, e troca espaços especiais (NBSP etc.)
+// por espaço comum, para que "/fale" seja reconhecido.
+func normalizeText(text string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 0x200B && r <= 0x200F, r >= 0x202A && r <= 0x202E, r == 0x2060, r == 0xFEFF:
+			return -1
+		case unicode.IsSpace(r) && r != '\n' && r != '\t':
+			return ' '
+		}
+		return r
+	}, text)
 }
 
 func NewCommandHandler(bot *Bot, allowedUsers []int64,
@@ -65,7 +83,7 @@ func (h *CommandHandler) Handle(chatID int64, userID int64, text string) string 
 	if !h.isAllowed(userID) {
 		return "⛔ Acesso negado."
 	}
-	text = strings.TrimSpace(text)
+	text = strings.TrimSpace(normalizeText(text))
 
 	switch {
 	case text == "/start":
@@ -117,6 +135,7 @@ func (h *CommandHandler) Handle(chatID int64, userID int64, text string) string 
 		return "👩‍🦰 EVA está online.\n/help para comandos."
 
 	case strings.HasPrefix(text, "/"):
+		log.Printf("[TELEGRAM] comando desconhecido: %q", text)
 		return "Comando desconhecido. Use /start para ajuda."
 
 	default:

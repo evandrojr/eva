@@ -1162,6 +1162,11 @@ button { padding: 12px 16px; font-size: 14px; }
                                         document.getElementById('settings-supertonic-voice').value = cfg.supertonic_voice;
                                         localStorage.setItem('eva_supertonic_voice', cfg.supertonic_voice);
                                 }
+                                const ttsToggle = document.getElementById('tts-toggle');
+                                if (ttsToggle && cfg.tts_enabled !== undefined) {
+                                        ttsToggle.checked = cfg.tts_enabled !== false;
+                                        localStorage.setItem('eva_tts_enabled', ttsToggle.checked);
+                                }
                                 toggleTTSProvider();
 
                                 ['internet','read','write','delete','exec','root','verbose','insecure_skip_verify'].forEach(k => {
@@ -1179,6 +1184,34 @@ button { padding: 12px 16px; font-size: 14px; }
                 
                 document.getElementById('settings-gateway-mode').addEventListener('change', toggleGatewayMode);
                 document.getElementById('settings-tts-provider').addEventListener('change', toggleTTSProvider);
+
+                let ttsToggleLastChange = 0;
+                document.getElementById('tts-toggle').addEventListener('change', () => {
+                        const checked = document.getElementById('tts-toggle').checked;
+                        ttsToggleLastChange = Date.now();
+                        localStorage.setItem('eva_tts_enabled', checked);
+                        fetch('/config/save', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ tts_enabled: checked })
+                        }).catch(e => console.error('[TTS] save tts_enabled:', e));
+                });
+
+                async function refreshTTSToggle() {
+                        if (Date.now() - ttsToggleLastChange < 3000) return;
+                        try {
+                                const res = await fetch('/config', { cache: 'no-store' });
+                                const cfg = await res.json();
+                                if (cfg.tts_enabled === undefined) return;
+                                const toggle = document.getElementById('tts-toggle');
+                                const want = cfg.tts_enabled !== false;
+                                if (toggle.checked !== want) {
+                                        toggle.checked = want;
+                                        localStorage.setItem('eva_tts_enabled', want);
+                                }
+                        } catch(e) {}
+                }
+                setInterval(refreshTTSToggle, 3000);
                 document.getElementById('voice-stop-btn').addEventListener('click', () => {
                         fetch('/api/voice/stop', { method: 'POST' }).catch(e => console.error('[VOICE] stop:', e));
                 });

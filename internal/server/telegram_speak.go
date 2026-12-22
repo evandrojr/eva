@@ -20,10 +20,13 @@ func telegramSpeakFn(text string) string {
 	if utf8.RuneCountInString(text) > maxSpeakRunes {
 		return fmt.Sprintf("Texto longo demais (máx. %d caracteres).", maxSpeakRunes)
 	}
+	if err := setTTSResponsesEnabled(true); err != nil {
+		log.Printf("[TELEGRAM] /fale: falha ao ativar tts_enabled: %v", err)
+	}
+	log.Printf("[TELEGRAM] /fale: %s", text)
 	go func() {
 		voiceMu.Lock()
 		defer voiceMu.Unlock()
-		log.Printf("[TELEGRAM] /fale: %s", text)
 		speakVoice(text, loadVoiceSettings())
 	}()
 	return "🔊 Falando: " + text
