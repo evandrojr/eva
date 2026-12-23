@@ -2,7 +2,7 @@
 set -e
 cd "$(dirname "$0")"
 echo "==> Cross-compilando EVA para arm64 (Android/Termux)..."
-CGO_ENABLED=0 GOARCH=arm64 GOOS=linux go build -o /tmp/eva-arm64 .
+CGO_ENABLED=0 GOARCH=arm64 GOOS=android go build -o /tmp/eva-arm64 .
 chmod +x /tmp/eva-arm64
 echo ""
 echo "==> Iniciando install-server com binário arm64..."
