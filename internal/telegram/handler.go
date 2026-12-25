@@ -18,7 +18,12 @@ type CommandHandler struct {
 	speakFn           func(text string) string
 	volumeFn          func(arg string) string
 	remindersFn       func(on bool) string
+	locationFn        func(chatID int64) string
 }
+
+// SetLocationFn define a função dos comandos /localizacao e /loc. Ela envia
+// as respostas ela mesma (texto e sendLocation) e devolve só um erro, se houver.
+func (h *CommandHandler) SetLocationFn(fn func(chatID int64) string) { h.locationFn = fn }
 
 // SetVolumeFn define a função do comando /volume (arg vazio mostra o atual).
 func (h *CommandHandler) SetVolumeFn(fn func(arg string) string) { h.volumeFn = fn }
@@ -99,6 +104,7 @@ func (h *CommandHandler) Handle(chatID int64, userID int64, text string) string 
 			"/volume [0-100|+|-] — ver ou ajustar o volume\n" +
 			"/lembretes-off — desligar os avisos de lembrete\n" +
 			"/lembretes-on — ligar os avisos de lembrete\n" +
+			"/localizacao (ou /loc) — GPS atual do celular\n" +
 			"/status — status atual\n" +
 			"Qualquer texto — enviar para Eva"
 
@@ -111,6 +117,12 @@ func (h *CommandHandler) Handle(chatID int64, userID int64, text string) string 
 			return "Voz não disponível."
 		}
 		return h.speakFn(msg)
+
+	case isCmd(text, "/localizacao"), isCmd(text, "/loc"):
+		if h.locationFn == nil {
+			return "Localização não disponível."
+		}
+		return h.locationFn(chatID)
 
 	case isCmd(text, "/volume"):
 		arg, _ := parseCmd(text, "/volume")
