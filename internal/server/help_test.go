@@ -823,3 +823,38 @@ func TestAlertaEscritoNoChat(t *testing.T) {
 		}
 	}
 }
+
+func TestAlertaNoNotebookSemTelefoneNemGPS(t *testing.T) {
+	m, _, sd, tg := newTestHelp(t, nil, help.Config{RecipientPhone: phone})
+	m.has = func(c string) bool {
+		return c != "termux-telephony-call" && c != "termux-location" && c != "termux-sms-send"
+	}
+	located := false
+	m.locate = func() (*phoneLocation, error) { located = true; return nil, errors.New("x") }
+	reply, handled := m.HandleUtterance(ctxWithAudio(), "Eva, socorro")
+	if !handled || reply != replyEmergency {
+		t.Fatalf("reply=%q handled=%v", reply, handled)
+	}
+	waitFor(t, "sem GPS", func() bool { return tgHas(tg, "não tem GPS") })
+	if !strings.Contains(tg.text(), "este aparelho não faz ligações") {
+		t.Errorf("alerta sem aviso de ligação: %s", tg.text())
+	}
+	_ = sd
+	if located {
+		t.Error("não deveria tentar o GPS")
+	}
+}
+
+// Caminho de voz de verdade: mesma função que o listener chama, com as
+// transcrições que o whisper deu no A56.
+func TestVozSocorroMalTranscritoAlerta(t *testing.T) {
+	for _, heard := range []string{"Eva, sou curva!", "Emergência."} {
+		m, _, _, tg := newTestHelp(t, nil, help.Config{})
+		msg := voiceMessage(heard, "oi_eva", true)
+		reply, handled := m.HandleUtterance(ctxWithAudio(), msg)
+		if !handled || reply != replyEmergency {
+			t.Fatalf("%q: reply=%q handled=%v", heard, reply, handled)
+		}
+		waitFor(t, "alerta", func() bool { return strings.Contains(tg.text(), "EMERGÊNCIA") })
+	}
+}

@@ -533,6 +533,10 @@ func (m *helpManager) deliver(e HelpLogEntry, level help.Level, pcm []int16, rat
 	cfg, cl := m.config()
 	sentAt, _ := time.Parse(time.RFC3339, e.SentAt)
 	text := helpMessageText(e, sentAt.In(phoneZone()))
+	if level != help.LevelRecado && !m.has("termux-telephony-call") {
+		// Notebook ou aparelho sem telefone: o alerta diz que não haverá ligação.
+		text += "\nATENÇÃO: este aparelho não faz ligações. Ligue você para ela."
+	}
 
 	// 1. Mensagem e áudio: Telegram e, se configurado, Matrix.
 	tgOK := m.sendTelegram(cfg, e, text, pcm, rate)
@@ -1146,6 +1150,11 @@ func helpVoiceHook(ctx context.Context, text string) (string, bool) {
 func (m *helpManager) sendLocation(cfg help.Config, e HelpLogEntry) {
 	sd, chat := m.telegram(cfg)
 	if sd == nil || m.locate == nil {
+		return
+	}
+	if !m.has("termux-location") && os.Getenv("EVA_TERMUX_SSH") == "" {
+		m.event(e.ID, "", "localização: aparelho sem GPS (sem termux-location)")
+		sd.SendMessage(chat, "EVA: este aparelho ("+e.Origin+") não tem GPS, então não há localização neste alerta.")
 		return
 	}
 	type res struct {
