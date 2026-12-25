@@ -38,12 +38,13 @@ const (
 )
 
 // alexaVoicePrompt é anexado ao prompt de sistema do EVA nas conversas por voz.
-// A persona, a memória (~/.eva/default/memory.md) e as ferramentas continuam as mesmas.
+// A memória/persona da mãe vem de alexaMemoryPath (padrão ~/.eva/alexa/memory.md).
 const alexaVoicePrompt = `CANAL: VOZ (Alexa). Você está falando em voz alta com uma senhora idosa de 87 anos, pós-AVC, que ouve menos do lado esquerdo. Ela não vê texto.
 - Responda em português do Brasil, com no máximo 3 frases curtas, em linguagem simples e carinhosa.
 - Sem markdown, listas, emojis, links, código ou símbolos. Escreva números e horários como se fala.
 - Uma ideia por vez. Se precisar perguntar algo, faça uma única pergunta, no fim.
 - Saúde: nunca mude, some ou suspenda doses de remédio. Em dúvida sobre sintomas (tontura forte, fala enrolada, fraqueza de um lado, dor no peito, queda, sangramento), diga com calma para ligar para o Júnior e, se for grave, para o 192.
+- Ela é Dona Zete, de Salvador. Trate por Dona Zete ou Zete e fale como em Salvador: nunca use artigo antes de nomes de pessoas (diga "Júnior ligou", não "o Júnior ligou"; "Zete", não "a Zete").
 - Use a memória e a rotina de remédios que você já conhece. Não use comandos de terminal nem arquivos neste canal.`
 
 type alexaChatFn func(sessionID, text string) (string, error)
@@ -297,6 +298,25 @@ func alexaToken() string {
 	return strings.TrimSpace(t)
 }
 
+// alexaMemoryPath: arquivo de memória/persona usado só no canal Alexa (a da mãe).
+// Ordem: EVA_ALEXA_MEMORY, "alexa_memory" em ~/.eva/config.json, ~/.eva/alexa/memory.md.
+// Se o arquivo não existir, o agente cai na memória padrão (~/.eva/default/memory.md).
+func alexaMemoryPath() string {
+	if p := strings.TrimSpace(os.Getenv("EVA_ALEXA_MEMORY")); p != "" {
+		return p
+	}
+	home, _ := os.UserHomeDir()
+	if data, err := os.ReadFile(filepath.Join(home, ".eva", "config.json")); err == nil {
+		var cfg map[string]any
+		if json.Unmarshal(data, &cfg) == nil {
+			if p, _ := cfg["alexa_memory"].(string); strings.TrimSpace(p) != "" {
+				return strings.TrimSpace(p)
+			}
+		}
+	}
+	return filepath.Join(home, ".eva", "alexa", "memory.md")
+}
+
 var (
 	alexaAgents   = map[string]*agent.Agent{}
 	alexaAgentsMu sync.Mutex
@@ -316,6 +336,8 @@ func alexaAgentChat(sessionID, text string) (string, error) {
 		maxCtx = int(v)
 	}
 
+	memory, _ := os.ReadFile(alexaMemoryPath())
+
 	alexaAgentsMu.Lock()
 	ag, ok := alexaAgents[sessionID]
 	if !ok {
@@ -328,6 +350,7 @@ func alexaAgentChat(sessionID, text string) (string, error) {
 			FirecrawlKey:     str("firecrawl"),
 			MaxContextTokens: maxCtx,
 			SystemSuffix:     alexaVoicePrompt,
+			WorkspaceMemory:  string(memory),
 		})
 		alexaAgents[sessionID] = ag
 	}

@@ -154,3 +154,22 @@ func TestLastAssistantText(t *testing.T) {
 		t.Fatalf("não deve pegar resposta de turno anterior: %q", got)
 	}
 }
+
+func TestAlexaMemoryPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("EVA_ALEXA_MEMORY", "")
+	if got, want := alexaMemoryPath(), home+"/.eva/alexa/memory.md"; got != want {
+		t.Fatalf("padrão: %s != %s", got, want)
+	}
+	t.Setenv("EVA_ALEXA_MEMORY", "/x/mae.md")
+	if got := alexaMemoryPath(); got != "/x/mae.md" {
+		t.Fatalf("env: %s", got)
+	}
+}
+
+func TestAlexaPromptSemArtigo(t *testing.T) {
+	if !strings.Contains(alexaVoicePrompt, "Dona Zete") || !strings.Contains(alexaVoicePrompt, "artigo") {
+		t.Fatal("prompt sem persona da mãe")
+	}
+}
