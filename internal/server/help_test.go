@@ -490,13 +490,7 @@ func TestHelpPedidoRepetidoEm2MinutosNaoDuplica(t *testing.T) {
 	m.HandleUtterance(ctxWithAudio(), "socorro!")
 	waitFor(t, "texto", func() bool { return tg.text() != "" })
 	time.Sleep(100 * time.Millisecond)
-	n := 0
-	for _, o := range tg.ops {
-		if strings.HasPrefix(o, "msg:EVA: pedido de ajuda") {
-			n++
-		}
-	}
-	if n != 1 {
+	if n := tg.count("msg:EVA: pedido de ajuda"); n != 1 {
 		t.Errorf("mensagens de texto = %d, quer 1", n)
 	}
 	if e := statusOf(m, 1); e.Status != "duplicado" {
@@ -767,7 +761,7 @@ func TestAlertaCooldownNaoDuplicaMesmoComFalaDiferente(t *testing.T) {
 	}
 	tg.mu.Unlock()
 	if n != 1 {
-		t.Errorf("alertas enviados = %d, quer 1: %v", n, tg.ops)
+		t.Errorf("alertas enviados = %d, quer 1", n)
 	}
 	if e := statusOf(m, 1); e.Status != "duplicado" {
 		t.Errorf("2º = %+v", e)
@@ -809,4 +803,21 @@ func (c *testClock) add(d time.Duration) {
 	c.mu.Lock()
 	c.t = c.t.Add(d)
 	c.mu.Unlock()
+}
+
+func TestAlertaEscritoNoChat(t *testing.T) {
+	m, _, _, tg := newTestHelp(t, nil, help.Config{})
+	reply, handled := m.HandleText("socorro, caí na cozinha")
+	if !handled || reply != replyEmergency {
+		t.Fatalf("reply=%q handled=%v", reply, handled)
+	}
+	waitFor(t, "pin", func() bool { return tg.has("loc:") })
+	if !strings.Contains(tg.text(), "socorro, caí na cozinha") {
+		t.Errorf("texto: %s", tg.text())
+	}
+	for _, s := range []string{"qual o remédio de hoje", "fala com meu filho que estou bem", "me ajuda a escrever um email"} {
+		if _, h := m.HandleText(s); h {
+			t.Errorf("%q não deveria alertar", s)
+		}
+	}
 }

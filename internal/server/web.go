@@ -1089,6 +1089,14 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 
 		cmd := r.FormValue("command")
 
+		// Pedido de socorro escrito: avisa o filho na hora, sem passar pelo agente.
+		if reply, handled := helpTextHook(cmd); handled {
+			log.Printf("[HELP] pedido escrito no chat")
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{"output": reply, "session_id": r.FormValue("session_id")})
+			return
+		}
+
 		// Carrega configurações salvas do arquivo
 		savedCfg := map[string]any{}
 		home, _ := os.UserHomeDir()
