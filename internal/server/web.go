@@ -1000,6 +1000,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 	// Pedido de ajuda ao filho pelo Matrix (config em ~/.eva/matrix.json).
 	registerHelpHandlers()
 	go startHelp()
+	go startDeviceAlert()
 
 	http.HandleFunc("/files/", func(w http.ResponseWriter, r *http.Request) {
 		home, _ := os.UserHomeDir()
