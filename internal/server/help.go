@@ -127,6 +127,9 @@ type helpManager struct {
 
 	// locate devolve a posição do celular (GPS, rede ou último local).
 	locate func() (*phoneLocation, error)
+
+	callPoll    time.Duration // 0 = callLogPoll
+	callMaxWait time.Duration // 0 = defaultCallMaxWait
 }
 
 // tgLocator é implementado por quem envia o pin nativo de localização
@@ -646,14 +649,12 @@ func (m *helpManager) sendMatrix(cfg help.Config, cl *help.Client, e HelpLogEntr
 // phoneFallback usa a rede do celular: SMS com a transcrição e/ou a ligação
 // comum. Nunca liga para o 192.
 func (m *helpManager) phoneFallback(cfg help.Config, e HelpLogEntry, sms, call bool) {
-	if cfg.RecipientPhone == "" {
+	if sms && cfg.RecipientPhone == "" {
 		m.event(e.ID, "falhou", "celular: recipient_phone não configurado em help.json")
-		return
-	}
-	if sms {
+	} else if sms {
 		sentAt, _ := time.Parse(time.RFC3339, e.SentAt)
 		msg := fmt.Sprintf("EVA %s da dona Zete (%s): %s. Bateria %s. Aparelho %s.",
-			help.Level(e.Level).Label(), sentAt.Format("15:04"), e.Transcript, e.Battery, e.Origin)
+			help.Level(e.Level).Label(), sentAt.In(phoneZone()).Format("15:04"), e.Transcript, e.Battery, e.Origin)
 		if m.has("termux-sms-send") {
 			if out, err := m.run(30*time.Second, "termux-sms-send", "-n", cfg.RecipientPhone, msg); err != nil {
 				m.event(e.ID, "", "SMS falhou: "+err.Error()+" "+strings.TrimSpace(string(out)))
@@ -665,15 +666,7 @@ func (m *helpManager) phoneFallback(cfg help.Config, e HelpLogEntry, sms, call b
 		}
 	}
 	if call {
-		if m.has("termux-telephony-call") {
-			if out, err := m.run(30*time.Second, "termux-telephony-call", cfg.RecipientPhone); err != nil {
-				m.event(e.ID, "falhou", "ligação falhou: "+err.Error()+" "+strings.TrimSpace(string(out)))
-			} else {
-				m.event(e.ID, "fallback_celular", "ligação feita")
-			}
-		} else {
-			m.event(e.ID, "falhou", "ligação indisponível (sem termux-telephony-call)")
-		}
+		m.callContacts(cfg, e)
 	}
 }
 

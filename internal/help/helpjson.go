@@ -32,6 +32,9 @@ func Overlay(base, over Config) Config {
 	if over.DedupeSec != 0 {
 		base.DedupeSec = over.DedupeSec
 	}
+	if len(over.EmergencyContacts) > 0 {
+		base.EmergencyContacts = over.EmergencyContacts
+	}
 	base.Emergency192 = base.Emergency192 || over.Emergency192
 	base.Disabled = base.Disabled || over.Disabled
 	return base
