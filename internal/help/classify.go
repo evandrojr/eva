@@ -77,6 +77,11 @@ var emergencyPhrases = []string{
 	"nao consigo me mexer", "nao consigo mexer",
 	"falta de ar", "nao consigo respirar",
 	"eu cai", "acabei de cair", "cai no chao", "cai da cama", "cai e", "me machuquei",
+	"me socorre", "me socorra", "me socorram", "socorre", "me acuda", "me acudam",
+	"estou caida", "to caida", "tou caida", "fui ao chao", "desmaiei", "vou desmaiar",
+	"chama o samu", "chama a ambulancia", "chama uma ambulancia", "chame o samu", "chame uma ambulancia",
+	"estou sangrando", "to sangrando",
+	"emergencia", "e uma emergencia",
 }
 
 var ajudaPhrases = []string{
@@ -84,6 +89,32 @@ var ajudaPhrases = []string{
 	"preciso de ajuda", "preciso de voce", "preciso do meu filho",
 	"nao estou bem", "nao to bem", "nao tou bem", "nao me sinto bem",
 	"estou me sentindo mal", "me sentindo mal",
+	"me ajudem", "me ajude", "alguem me ajuda", "alguem me ajude",
+}
+
+// Palavras que, depois de "me ajuda", mostram um pedido comum ("me ajuda a
+// ligar a TV"), não uma emergência.
+var ajudaTarefa = map[string]bool{
+	"a": true, "com": true, "para": true, "pra": true, "em": true, "no": true, "na": true,
+	"ao": true, "de": true, "nisso": true, "nessa": true, "nesse": true,
+}
+
+// pedidoAjudaDireto é "me ajuda" (ou "ajuda" sozinha) em fala curta, com ou
+// sem "por favor"/"aqui"/"agora". "me ajuda a/com ..." (tarefa) não conta.
+func pedidoAjudaDireto(words []string) bool {
+	if len(words) > 6 {
+		return false
+	}
+	for i, w := range words {
+		if w != "ajuda" || (i == 0 && len(words) > 2) || (i > 0 && words[i-1] != "me") {
+			continue
+		}
+		if i+1 < len(words) && ajudaTarefa[words[i+1]] {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // Prefixos de recado (normalizados). A mensagem é o que vem depois, sem um
@@ -122,6 +153,11 @@ func Classify(text string) Result {
 			return Result{Level: LevelEmergency, Matched: p}
 		}
 	}
+	// O STT (whisper base) troca "socorro" por "sou curva", "só corro"...:
+	// em fala curta, compara pelo som.
+	if len(words) <= 4 && soundsLikeSocorro(words) {
+		return Result{Level: LevelEmergency, Matched: "socorro (som)"}
+	}
 	// "caí" com acento é inequívoco; sem acento, o STT às vezes o tira, mas
 	// "cai" sozinho também é "cai" (verbo): só vale em fala curta.
 	if hasAccentedCai(text) || (len(words) <= 3 && containsPhrase(n, "cai")) {
@@ -136,6 +172,9 @@ func Classify(text string) Result {
 		if containsPhrase(n, p) {
 			return Result{Level: LevelAjuda, Matched: p}
 		}
+	}
+	if pedidoAjudaDireto(words) {
+		return Result{Level: LevelAjuda, Matched: "me ajuda"}
 	}
 	return Result{}
 }
@@ -242,4 +281,94 @@ func ParseConfirm(text string) Confirm {
 		}
 	}
 	return ConfirmUnknown
+}
+
+// phoneticKey simplifica a grafia pelo som (português): c/q/k duros viram
+// k, ç/z viram s, v vira b, u vira o, e vira i, letras repetidas colapsam.
+func phoneticKey(w string) string {
+	r := []rune(w)
+	var out []rune
+	for i := 0; i < len(r); i++ {
+		c := r[i]
+		next := rune(0)
+		if i+1 < len(r) {
+			next = r[i+1]
+		}
+		switch c {
+		case 'c':
+			if next == 'e' || next == 'i' {
+				c = 's'
+			} else if next == 'h' {
+				c = 'x'
+				i++
+			} else {
+				c = 'k'
+			}
+		case 'q':
+			c = 'k'
+			if next == 'u' {
+				i++
+			}
+		case 'z', 'ç':
+			c = 's'
+		case 'v', 'w':
+			c = 'b'
+		case 'u':
+			c = 'o'
+		case 'e', 'y':
+			c = 'i'
+		case 'h':
+			continue
+		}
+		if len(out) > 0 && out[len(out)-1] == c {
+			continue
+		}
+		out = append(out, c)
+	}
+	return string(out)
+}
+
+var socorroKey = phoneticKey("socorro") // "sokoro"
+
+// soundsLikeSocorro procura "socorro" pelo som numa palavra ou em duas
+// juntas ("sou curva", "só corro"). Exige começar com "so" e chave a até 2
+// edições de "sokoro" ("socorra", "socorre", "sokorba").
+func soundsLikeSocorro(words []string) bool {
+	try := func(w string) bool {
+		k := phoneticKey(w)
+		return strings.HasPrefix(k, "so") && len(k) >= 5 && editDistance(k, socorroKey) <= 2
+	}
+	for i, w := range words {
+		if i > 0 && words[i-1] == "primeiros" {
+			continue // "primeiros socorros"
+		}
+		if try(w) {
+			return true
+		}
+		if i+1 < len(words) && try(w+words[i+1]) {
+			return true
+		}
+	}
+	return false
+}
+
+func editDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	cur := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(rb)]
 }

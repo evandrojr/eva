@@ -191,6 +191,16 @@ func (b *Bot) SendMessage(chatID int64, text string) error {
 	return b.sendMessage(chatID, text)
 }
 
+// SendLocation envia um pin de localização nativo do Telegram.
+func (b *Bot) SendLocation(chatID int64, lat, lon, accuracy float64) error {
+	p := map[string]any{"chat_id": chatID, "latitude": lat, "longitude": lon}
+	if accuracy > 0 && accuracy <= 1500 {
+		p["horizontal_accuracy"] = accuracy
+	}
+	_, err := b.apiCall("sendLocation", p)
+	return err
+}
+
 // SendFile sends a file notification to a chat (stub — sends filename as message).
 func (b *Bot) SendFile(chatID int64, filename string, data []byte) error {
 	b.sendMessage(chatID, fmt.Sprintf("📎 %s (%d bytes)", filename, len(data)))

@@ -30,6 +30,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/eva/agent/internal/help"
@@ -47,6 +48,17 @@ const (
 	defaultAjudaEscalte = 5 * time.Minute
 	defaultCallTimeout  = 60 * time.Second
 	defaultDedupe       = 2 * time.Minute
+	// Cooldown de alerta: dois alertas do mesmo nível em menos de 60 s (a
+	// mesma fala repetida ou re-transcrita) viram um só.
+	alertCooldown = 60 * time.Second
+	// Tempo máximo esperando o GPS; o alerta de texto sai antes, sem esperar.
+	locationWait = 90 * time.Second
+)
+
+// Respostas calmas, faladas depois de avisar o filho.
+const (
+	replyEmergency = "Calma, dona Zete, estou aqui com a senhora. Já avisei seu filho agora mesmo. Se for algo grave, ligue para o SAMU, um nove dois."
+	replyAjuda     = "Calma, já avisei seu filho. Se for algo grave, ligue para o SAMU, um nove dois."
 )
 
 // HelpLogEntry é uma linha de ~/.eva/help_log.json.
@@ -88,6 +100,7 @@ type helpManager struct {
 	seen        map[string]bool        // event_ids já tratados
 	activeCalls map[string]*callTrack  // chamadas 1:1 em andamento, por call_id
 	lastWak     time.Time
+	idSeq       atomic.Int64 // sem m.mu: newID é chamado dentro de updateLog
 
 	listenCancel context.CancelFunc
 	listenCfg    help.Config
@@ -111,6 +124,18 @@ type helpManager struct {
 	ajudaWait  time.Duration // 0 = config/padrão
 	callWait   time.Duration
 	dedupeWait time.Duration
+
+	// locate devolve a posição do celular (GPS, rede ou último local).
+	locate func() (*phoneLocation, error)
+
+	callPoll    time.Duration // 0 = callLogPoll
+	callMaxWait time.Duration // 0 = defaultCallMaxWait
+}
+
+// tgLocator é implementado por quem envia o pin nativo de localização
+// (telegram.Bot).
+type tgLocator interface {
+	SendLocation(chatID int64, lat, lon, accuracy float64) error
 }
 
 var theHelp = newHelpManager()
@@ -135,6 +160,7 @@ func newHelpManager() *helpManager {
 		transcribe:  transcribeOgg,
 		statePath:   filepath.Join(home, ".eva", "matrix_state.json"),
 	}
+	m.locate = func() (*phoneLocation, error) { return getPhoneLocation(execLocationRunner, m.now) }
 	return m
 }
 
@@ -365,7 +391,10 @@ func (m *helpManager) HandleUtterance(ctx context.Context, text string) (reply s
 			return "Não consegui avisar seu filho. Ligue para ele ou para o um nove dois.", true
 		}
 		m.submit(res.Level, text, pcm, rate)
-		return "Já avisei seu filho.", true
+		if res.Level == help.LevelEmergency {
+			return replyEmergency, true
+		}
+		return replyAjuda, true
 	}
 }
 
@@ -384,7 +413,9 @@ func (m *helpManager) logCancelled(text string) {
 }
 
 func (m *helpManager) newID() string {
-	return fmt.Sprintf("help-%s-%03d", m.now().Format("20060102-150405"), m.now().Nanosecond()/1e6)
+	// O contador evita IDs iguais para dois pedidos no mesmo milissegundo.
+	seq := m.idSeq.Add(1)
+	return fmt.Sprintf("help-%s-%03d-%d", m.now().Format("20060102-150405"), m.now().Nanosecond()/1e6, seq)
 }
 
 // ── Envio ───────────────────────────────────────────────────────────────────
@@ -397,10 +428,19 @@ func (m *helpManager) submit(level help.Level, transcript string, pcm []int16, r
 
 	m.mu.Lock()
 	dup := false
+	// Cooldown por nível: alerta (ajuda/emergência) do mesmo nível em menos
+	// de 60 s não é reenviado, mesmo que o STT tenha escrito a fala diferente.
+	alertKey := "alerta|" + string(level)
+	cool := level != help.LevelRecado && len(noDedupe) == 0
 	if t, ok := m.recent[key]; ok && now.Sub(t) < m.dedupe(cfg) && len(noDedupe) == 0 {
+		dup = true
+	} else if t, ok := m.recent[alertKey]; cool && ok && now.Sub(t) < alertCooldown {
 		dup = true
 	} else {
 		m.recent[key] = now
+		if cool {
+			m.recent[alertKey] = now
+		}
 	}
 	for k, t := range m.recent {
 		if now.Sub(t) > 10*time.Minute {
@@ -417,7 +457,7 @@ func (m *helpManager) submit(level help.Level, transcript string, pcm []int16, r
 	}
 	if dup {
 		e.Status = "duplicado"
-		e.Events = []string{"mesmo pedido em menos de " + m.dedupe(cfg).String() + ": não reenviado"}
+		e.Events = []string{"mesmo pedido em menos de " + m.dedupe(cfg).String() + " (ou alerta igual em menos de " + alertCooldown.String() + "): não reenviado"}
 		m.updateLog(func(es []HelpLogEntry) []HelpLogEntry { return append(es, e) })
 		return id
 	}
@@ -492,12 +532,22 @@ func (m *helpManager) deliver(e HelpLogEntry, level help.Level, pcm []int16, rat
 	}()
 	cfg, cl := m.config()
 	sentAt, _ := time.Parse(time.RFC3339, e.SentAt)
-	text := helpMessageText(e, sentAt)
+	text := helpMessageText(e, sentAt.In(phoneZone()))
+	if level != help.LevelRecado && !m.has("termux-telephony-call") {
+		// Notebook ou aparelho sem telefone: o alerta diz que não haverá ligação.
+		text += "\nATENÇÃO: este aparelho não faz ligações. Ligue você para ela."
+	}
 
 	// 1. Mensagem e áudio: Telegram e, se configurado, Matrix.
 	tgOK := m.sendTelegram(cfg, e, text, pcm, rate)
 	matrixOK := m.sendMatrix(cfg, cl, e, level, text, pcm, rate)
 	delivered := tgOK || matrixOK
+
+	// 1b. Alerta de ajuda/emergência leva a localização. O texto já saiu;
+	// o GPS pode demorar, então vai em seguida e sem travar a ligação.
+	if tgOK && level != help.LevelRecado {
+		go m.sendLocation(cfg, e)
+	}
 
 	// 2. Sem internet: SMS; AJUDA e EMERGÊNCIA também ligam. O RECADO nunca toca.
 	if !delivered {
@@ -603,14 +653,12 @@ func (m *helpManager) sendMatrix(cfg help.Config, cl *help.Client, e HelpLogEntr
 // phoneFallback usa a rede do celular: SMS com a transcrição e/ou a ligação
 // comum. Nunca liga para o 192.
 func (m *helpManager) phoneFallback(cfg help.Config, e HelpLogEntry, sms, call bool) {
-	if cfg.RecipientPhone == "" {
+	if sms && cfg.RecipientPhone == "" {
 		m.event(e.ID, "falhou", "celular: recipient_phone não configurado em help.json")
-		return
-	}
-	if sms {
+	} else if sms {
 		sentAt, _ := time.Parse(time.RFC3339, e.SentAt)
 		msg := fmt.Sprintf("EVA %s da dona Zete (%s): %s. Bateria %s. Aparelho %s.",
-			help.Level(e.Level).Label(), sentAt.Format("15:04"), e.Transcript, e.Battery, e.Origin)
+			help.Level(e.Level).Label(), sentAt.In(phoneZone()).Format("15:04"), e.Transcript, e.Battery, e.Origin)
 		if m.has("termux-sms-send") {
 			if out, err := m.run(30*time.Second, "termux-sms-send", "-n", cfg.RecipientPhone, msg); err != nil {
 				m.event(e.ID, "", "SMS falhou: "+err.Error()+" "+strings.TrimSpace(string(out)))
@@ -622,15 +670,7 @@ func (m *helpManager) phoneFallback(cfg help.Config, e HelpLogEntry, sms, call b
 		}
 	}
 	if call {
-		if m.has("termux-telephony-call") {
-			if out, err := m.run(30*time.Second, "termux-telephony-call", cfg.RecipientPhone); err != nil {
-				m.event(e.ID, "falhou", "ligação falhou: "+err.Error()+" "+strings.TrimSpace(string(out)))
-			} else {
-				m.event(e.ID, "fallback_celular", "ligação feita")
-			}
-		} else {
-			m.event(e.ID, "falhou", "ligação indisponível (sem termux-telephony-call)")
-		}
+		m.callContacts(cfg, e)
 	}
 }
 
@@ -1074,7 +1114,103 @@ func (m *helpManager) handleTest(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": id, "level": string(level)})
 }
 
+// HandleText trata um pedido escrito (chat do EVA). Só ajuda e emergência
+// alertam; recado e conversa seguem para o agente. Sem confirmação.
+func (m *helpManager) HandleText(text string) (reply string, handled bool) {
+	cfg := m.reload()
+	if cfg.Disabled {
+		return "", false
+	}
+	res := help.Classify(text)
+	if res.Level != help.LevelAjuda && res.Level != help.LevelEmergency {
+		return "", false
+	}
+	if !m.canNotify(cfg) {
+		return "Não consegui avisar seu filho. Ligue para ele ou para o SAMU, 192.", true
+	}
+	m.submit(res.Level, text, nil, 0)
+	if res.Level == help.LevelEmergency {
+		return replyEmergency, true
+	}
+	return replyAjuda, true
+}
+
+// helpTextHook é chamado pelo chat escrito do EVA antes do agente.
+func helpTextHook(text string) (string, bool) {
+	return theHelp.HandleText(text)
+}
+
 // helpVoiceHook é chamado por handleVoiceUtterance.
 func helpVoiceHook(ctx context.Context, text string) (string, bool) {
 	return theHelp.HandleUtterance(ctx, text)
+}
+
+// sendLocation manda ao filho o mapa (texto) e o pin nativo do Telegram com a
+// posição do celular. Se não achar a posição, avisa que não achou.
+func (m *helpManager) sendLocation(cfg help.Config, e HelpLogEntry) {
+	sd, chat := m.telegram(cfg)
+	if sd == nil || m.locate == nil {
+		return
+	}
+	if !m.has("termux-location") && os.Getenv("EVA_TERMUX_SSH") == "" {
+		m.event(e.ID, "", "localização: aparelho sem GPS (sem termux-location)")
+		sd.SendMessage(chat, "EVA: este aparelho ("+e.Origin+") não tem GPS, então não há localização neste alerta.")
+		return
+	}
+	type res struct {
+		l   *phoneLocation
+		err error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		l, err := m.locate()
+		ch <- res{l, err}
+	}()
+	var r res
+	select {
+	case r = <-ch:
+	case <-time.After(locationWait):
+		r.err = fmt.Errorf("timeout")
+	}
+	if r.err != nil || r.l == nil {
+		m.event(e.ID, "", "localização indisponível: "+fmt.Sprint(r.err))
+		sd.SendMessage(chat, "EVA: não consegui a localização GPS do celular dela agora ("+fmt.Sprint(r.err)+"). Ligue para ela.")
+		return
+	}
+	r.l.At = r.l.At.In(phoneZone())
+	if err := sd.SendMessage(chat, "EVA: localização dela neste alerta\n"+formatLocation(r.l)); err != nil {
+		m.event(e.ID, "", "Telegram: localização (texto) falhou: "+botTokenRe.ReplaceAllString(err.Error(), "bot<token>"))
+	} else {
+		m.event(e.ID, "", "Telegram: localização enviada ("+r.l.Source+")")
+	}
+	if pin, ok := sd.(tgLocator); ok {
+		if err := pin.SendLocation(chat, r.l.Latitude, r.l.Longitude, r.l.Accuracy); err != nil {
+			m.event(e.ID, "", "Telegram: pin de localização falhou: "+botTokenRe.ReplaceAllString(err.Error(), "bot<token>"))
+		}
+	}
+}
+
+var (
+	phoneZoneOnce sync.Once
+	phoneZoneLoc  *time.Location
+)
+
+// phoneZone é o fuso do aparelho para o horário mostrado ao filho. No Termux
+// o Go não acha o fuso (sem $TZ nem /etc/localtime) e time.Local vira UTC;
+// então lê o fuso do Android (persist.sys.timezone).
+func phoneZone() *time.Location {
+	phoneZoneOnce.Do(func() {
+		phoneZoneLoc = time.Local
+		if os.Getenv("TZ") != "" || time.Local.String() != "UTC" {
+			return
+		}
+		out, err := exec.Command("getprop", "persist.sys.timezone").Output()
+		if err != nil {
+			return
+		}
+		if l, err := time.LoadLocation(strings.TrimSpace(string(out))); err == nil {
+			phoneZoneLoc = l
+		}
+	})
+	return phoneZoneLoc
 }

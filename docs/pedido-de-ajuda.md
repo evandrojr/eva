@@ -7,14 +7,26 @@ Fluxo determinístico: palavras-chave decidem o nível, o LLM não participa. O 
 | Nível | Frases | O que o EVA faz |
 |---|---|---|
 | RECADO | "fala com meu filho ...", "manda um recado pro Júnior ..." | Repete o recado e pergunta "Posso mandar?". Envia só com "sim" ou "pode mandar". Só Telegram, sem ligação. |
-| AJUDA | "me liga", "preciso de ajuda", "não estou bem" | Telegram na hora e "Já avisei seu filho". Sem resposta em 5 min, liga para o Júnior. |
-| EMERGÊNCIA | "socorro", "caí", "estou passando mal", "dor no peito", "não consigo levantar" | Telegram na hora e, em seguida, liga para o Júnior. |
+| AJUDA | "me ajuda", "me ajudem", "me liga", "preciso de ajuda", "não estou bem" | Telegram na hora (texto, áudio e localização) e resposta calma com o SAMU 192. Sem resposta em 5 min, liga para os contatos. |
+| EMERGÊNCIA | "socorro", "me socorre", "caí", "estou caída", "estou passando mal", "dor no peito", "não consigo levantar", "chama o SAMU" | Telegram na hora (texto, áudio e localização), resposta calma com o SAMU 192 e, em seguida, liga para os contatos. |
+
+"me ajuda a/com ..." (tarefa: "me ajuda a ligar a TV") e "me ajuda" em frase longa não alertam. Sem pedir confirmação. O mesmo vale escrito no chat do EVA (só AJUDA e EMERGÊNCIA).
+
+Resposta falada: "Calma, dona Zete, estou aqui com a senhora. Já avisei seu filho agora mesmo. Se for algo grave, ligue para o SAMU, um nove dois."
+
+Cooldown: um segundo alerta do mesmo nível em menos de 60 s (ou a mesma fala em menos de `dedupe_sec`) não é reenviado; ela ouve a mesma resposta.
 
 Emergência vence qualquer outro nível, mesmo dentro de um recado. Qualquer outra fala vai para o agente.
 
 ## O que o Júnior recebe
 
-No Telegram (texto puro): nível, transcrição, hora, bateria e aparelho, mais o áudio dela como mensagem de voz (ogg/opus, gerado com `ffmpeg` ou `opusenc`; sem eles vai como arquivo WAV). A ligação é `termux-telephony-call` para `recipient_phone`.
+No Telegram (texto puro): nível, transcrição, hora (fuso do Android), bateria e aparelho, mais o áudio dela como mensagem de voz (ogg/opus, gerado com `ffmpeg` ou `opusenc`; sem eles vai como arquivo WAV). Em AJUDA e EMERGÊNCIA vem depois a localização (mesmo código do `/loc`: texto com link do mapa e pin nativo); se o GPS falhar em 90 s, uma mensagem diz que não achou.
+
+## Ligações para os contatos
+
+Na EMERGÊNCIA (e na AJUDA sem resposta), depois do Telegram, o celular liga com `termux-telephony-call`, um contato por vez, na ordem de `emergency_contacts` do help.json. Cada ligação é avisada no Telegram ("liguei para Evandro (…4766): não atendeu. Ligando para o próximo."). Para no primeiro que atende ou se o Júnior responder o pedido no Telegram. Contato com `"pending": true` é pulado (número a confirmar). Sem `emergency_contacts`, liga só para `recipient_phone`.
+
+O Termux:API não desliga a ligação, não liga o viva-voz e não sabe ao vivo se atenderam. Por isso o EVA espera a ligação terminar e lê o registro de chamadas (`termux-call-log`, permissão READ_CALL_LOG do Termux:API): duração > 0 = atendeu, 0 = não atendeu e vai para o próximo. A não atendida termina quando a operadora desiste (em geral 30 a 60 s). Caixa postal conta como atendida. Ligação ainda em curso depois de 3 min conta como atendida. Viva-voz: não há como ligar pelo Termux.
 
 Sem internet (Telegram falhou): SMS (`termux-sms-send`) com a transcrição. AJUDA e EMERGÊNCIA também ligam na hora. RECADO só manda SMS.
 
@@ -51,12 +63,19 @@ Enquanto há pedido aberto (enviado há menos de 30 min), o que o Júnior escrev
 ```json
 {
   "device_name": "A56 da dona Zete",
+  "recipient_phone": "+55DDDNUMERO_DO_JUNIOR",
   "ajuda_escalate_sec": 300,
-  "dedupe_sec": 120
+  "dedupe_sec": 120,
+  "emergency_contacts": [
+    {"name": "Evandro", "phone": "+55DDDNUMERO"},
+    {"name": "Outra pessoa", "phone": "+55DDDNUMERO", "pending": true}
+  ]
 }
 ```
 
 - `telegram_chat_id` (opcional no help.json): chat do Júnior. Padrão: primeiro de `allowed_users` do `~/.eva/telegram.json`.
+- `telegram_token` (opcional no help.json): token usado só para mandar o alerta, sem ligar o bot. É para o notebook usar o mesmo bot do celular sem disputar o `getUpdates` (no notebook não há `telegram.json`; `telegram_chat_id` é obrigatório nesse caso). As respostas do Júnior chegam no celular, não no notebook.
+- Aparelho sem `termux-telephony-call` (notebook): o alerta diz "este aparelho não faz ligações. Ligue você para ela." Sem `termux-location`: uma mensagem diz que não há GPS.
 - `disabled: true` desliga tudo. O número não tem valor padrão no código.
 - `~/.eva/matrix.json` é obrigatório para a chamada 1:1; sem ele o EVA usa só Telegram e a reserva do celular. Se existir e estiver pronto, o texto e o áudio também vão para a sala Matrix e respostas de texto lá também valem. Não existir não é erro para o Telegram.
 

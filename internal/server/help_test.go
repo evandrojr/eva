@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -149,6 +150,9 @@ func (f *fakeTG) SendVoice(_ int64, _ string, ogg []byte, _ int, _ string) error
 func (f *fakeTG) SendDocument(_ int64, name string, _ []byte, _ string) error {
 	return f.rec("doc:" + name)
 }
+func (f *fakeTG) SendLocation(_ int64, lat, lon, _ float64) error {
+	return f.rec(fmt.Sprintf("loc:%.6f,%.6f", lat, lon))
+}
 func (f *fakeTG) DownloadFile(id string) ([]byte, error) { return f.files[id], nil }
 func (f *fakeTG) has(prefix string) bool {
 	f.mu.Lock()
@@ -159,6 +163,17 @@ func (f *fakeTG) has(prefix string) bool {
 		}
 	}
 	return false
+}
+func (f *fakeTG) count(prefix string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, o := range f.ops {
+		if strings.HasPrefix(o, prefix) {
+			n++
+		}
+	}
+	return n
 }
 func (f *fakeTG) text() string {
 	f.mu.Lock()
@@ -196,6 +211,11 @@ func newTestHelp(t *testing.T, hs *fakeHS, cfg help.Config) (*helpManager, *runR
 	m.encodeOgg = func(pcm []int16, _ int) ([]byte, error) { return []byte("OGG"), nil }
 	m.transcribe = func(b []byte) (string, error) { return "transcrição de " + string(b), nil }
 	m.ajudaWait = 150 * time.Millisecond
+	m.callPoll = 5 * time.Millisecond
+	m.callMaxWait = 100 * time.Millisecond
+	m.locate = func() (*phoneLocation, error) {
+		return &phoneLocation{Latitude: -12.992087, Longitude: -38.478162, Accuracy: 20, Source: "gps", At: m.now()}, nil
+	}
 	if cfg.DeviceName == "" {
 		cfg.DeviceName = "A56 de teste"
 	}
@@ -249,7 +269,7 @@ func said1(sd *said) []string {
 func TestHelpEmergenciaSemMatrixLigaESMS(t *testing.T) {
 	m, rr, _, tg := newTestHelp(t, nil, help.Config{RecipientPhone: phone})
 	reply, handled := m.HandleUtterance(ctxWithAudio(), "socorro, eu caí")
-	if !handled || reply != "Já avisei seu filho." {
+	if !handled || reply != replyEmergency {
 		t.Fatalf("reply=%q handled=%v", reply, handled)
 	}
 	waitFor(t, "ligação", func() bool { return rr.has("termux-telephony-call " + phone) })
@@ -472,13 +492,7 @@ func TestHelpPedidoRepetidoEm2MinutosNaoDuplica(t *testing.T) {
 	m.HandleUtterance(ctxWithAudio(), "socorro!")
 	waitFor(t, "texto", func() bool { return tg.text() != "" })
 	time.Sleep(100 * time.Millisecond)
-	n := 0
-	for _, o := range tg.ops {
-		if strings.HasPrefix(o, "msg:") {
-			n++
-		}
-	}
-	if n != 1 {
+	if n := tg.count("msg:EVA: pedido de ajuda"); n != 1 {
 		t.Errorf("mensagens de texto = %d, quer 1", n)
 	}
 	if e := statusOf(m, 1); e.Status != "duplicado" {
@@ -646,5 +660,201 @@ func TestHelpTestEndpointRecadoSoTelegram(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if rr.has("termux-") {
 		t.Error("teste de recado só Telegram")
+	}
+}
+
+func TestAlertaSocorroEnviaTextoHoraLocalizacaoEResponde(t *testing.T) {
+	m, _, _, tg := newTestHelp(t, nil, help.Config{})
+	reply, handled := m.HandleUtterance(ctxWithAudio(), "Eva, socorro")
+	if !handled || reply != replyEmergency {
+		t.Fatalf("reply=%q handled=%v", reply, handled)
+	}
+	for _, want := range []string{"calma", "avisei seu filho", "SAMU", "um nove dois"} {
+		if !strings.Contains(strings.ToLower(reply), strings.ToLower(want)) {
+			t.Errorf("resposta sem %q: %s", want, reply)
+		}
+	}
+	waitFor(t, "pin", func() bool { return tg.has("loc:-12.992087,-38.478162") })
+	body := tg.text()
+	for _, want := range []string{"EMERGÊNCIA", "socorro", "Hora:"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("alerta sem %q:\n%s", want, body)
+		}
+	}
+	waitFor(t, "mapa", func() bool {
+		tg.mu.Lock()
+		defer tg.mu.Unlock()
+		for _, o := range tg.ops {
+			if strings.Contains(o, "maps?q=-12.992087,-38.478162") {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestAlertaTextoSaiAntesDoGPS(t *testing.T) {
+	m, _, _, tg := newTestHelp(t, nil, help.Config{})
+	release := make(chan struct{})
+	m.locate = func() (*phoneLocation, error) {
+		<-release
+		return nil, errors.New("sem fix")
+	}
+	m.HandleUtterance(ctxWithAudio(), "caí")
+	waitFor(t, "texto do alerta", func() bool { return strings.Contains(tg.text(), "EMERGÊNCIA") })
+	if tg.has("loc:") {
+		t.Error("pin não deveria existir antes do GPS")
+	}
+	close(release)
+	waitFor(t, "aviso de GPS", func() bool {
+		tg.mu.Lock()
+		defer tg.mu.Unlock()
+		for _, o := range tg.ops {
+			if strings.Contains(o, "não consegui a localização") {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestAlertaMeAjudaMandaAlertaDeAjuda(t *testing.T) {
+	m, _, _, tg := newTestHelp(t, nil, help.Config{})
+	m.ajudaWait = time.Hour
+	reply, handled := m.HandleUtterance(ctxWithAudio(), "Eva, me ajuda")
+	if !handled || reply != replyAjuda || !strings.Contains(reply, "SAMU") {
+		t.Fatalf("reply=%q handled=%v", reply, handled)
+	}
+	waitFor(t, "pin", func() bool { return tg.has("loc:") })
+	if !strings.Contains(tg.text(), "AJUDA") {
+		t.Errorf("texto: %s", tg.text())
+	}
+}
+
+func TestAlertaMeAjudaComTarefaNaoAlerta(t *testing.T) {
+	m, _, _, tg := newTestHelp(t, nil, help.Config{})
+	if _, handled := m.HandleUtterance(ctxWithAudio(), "me ajuda a ligar a televisão"); handled {
+		t.Fatal("tarefa comum não é alerta")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if len(tg.ops) != 0 {
+		t.Errorf("nada deveria ser enviado: %v", tg.ops)
+	}
+}
+
+func TestAlertaCooldownNaoDuplicaMesmoComFalaDiferente(t *testing.T) {
+	m, _, _, tg := newTestHelp(t, nil, help.Config{})
+	clk := &testClock{t: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
+	m.now = clk.now
+	m.HandleUtterance(ctxWithAudio(), "socorro")
+	waitFor(t, "pin", func() bool { return tg.has("loc:") })
+	clk.add(20 * time.Second)
+	reply, handled := m.HandleUtterance(ctxWithAudio(), "socorro socorro eu caí")
+	if !handled || reply != replyEmergency {
+		t.Fatalf("a resposta calma continua: %q %v", reply, handled)
+	}
+	time.Sleep(100 * time.Millisecond)
+	n := 0
+	tg.mu.Lock()
+	for _, o := range tg.ops {
+		if strings.Contains(o, "EMERGÊNCIA") {
+			n++
+		}
+	}
+	tg.mu.Unlock()
+	if n != 1 {
+		t.Errorf("alertas enviados = %d, quer 1", n)
+	}
+	if e := statusOf(m, 1); e.Status != "duplicado" {
+		t.Errorf("2º = %+v", e)
+	}
+	// Passado o cooldown (e o dedupe), alerta de novo.
+	clk.add(3 * time.Minute)
+	m.HandleUtterance(ctxWithAudio(), "me socorre")
+	waitFor(t, "novo alerta", func() bool { return statusOf(m, 2).Status != "duplicado" && statusOf(m, 2).ID != "" })
+	waitFor(t, "fim das entregas", func() bool { return tg.count("loc:") == 2 })
+}
+
+func TestAlertaEmergenciaDepoisDeAjudaNaoEhBloqueada(t *testing.T) {
+	m, _, _, tg := newTestHelp(t, nil, help.Config{})
+	m.ajudaWait = time.Hour
+	clk := &testClock{t: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
+	m.now = clk.now
+	m.HandleUtterance(ctxWithAudio(), "me ajuda")
+	clk.add(5 * time.Second)
+	m.HandleUtterance(ctxWithAudio(), "caí")
+	waitFor(t, "emergência enviada", func() bool { return strings.Contains(tg.text(), "AJUDA") && tg.has("msg:EVA: pedido") })
+	waitFor(t, "2 pins", func() bool { return tg.count("loc:") == 2 })
+	if e := statusOf(m, 1); e.Level != "emergencia" || e.Status == "duplicado" {
+		t.Errorf("2º = %+v", e)
+	}
+}
+
+// testClock é um relógio falso seguro para goroutines.
+type testClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *testClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+func (c *testClock) add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+func TestAlertaEscritoNoChat(t *testing.T) {
+	m, _, _, tg := newTestHelp(t, nil, help.Config{})
+	reply, handled := m.HandleText("socorro, caí na cozinha")
+	if !handled || reply != replyEmergency {
+		t.Fatalf("reply=%q handled=%v", reply, handled)
+	}
+	waitFor(t, "pin", func() bool { return tg.has("loc:") })
+	if !strings.Contains(tg.text(), "socorro, caí na cozinha") {
+		t.Errorf("texto: %s", tg.text())
+	}
+	for _, s := range []string{"qual o remédio de hoje", "fala com meu filho que estou bem", "me ajuda a escrever um email"} {
+		if _, h := m.HandleText(s); h {
+			t.Errorf("%q não deveria alertar", s)
+		}
+	}
+}
+
+func TestAlertaNoNotebookSemTelefoneNemGPS(t *testing.T) {
+	m, _, sd, tg := newTestHelp(t, nil, help.Config{RecipientPhone: phone})
+	m.has = func(c string) bool {
+		return c != "termux-telephony-call" && c != "termux-location" && c != "termux-sms-send"
+	}
+	located := false
+	m.locate = func() (*phoneLocation, error) { located = true; return nil, errors.New("x") }
+	reply, handled := m.HandleUtterance(ctxWithAudio(), "Eva, socorro")
+	if !handled || reply != replyEmergency {
+		t.Fatalf("reply=%q handled=%v", reply, handled)
+	}
+	waitFor(t, "sem GPS", func() bool { return tgHas(tg, "não tem GPS") })
+	if !strings.Contains(tg.text(), "este aparelho não faz ligações") {
+		t.Errorf("alerta sem aviso de ligação: %s", tg.text())
+	}
+	_ = sd
+	if located {
+		t.Error("não deveria tentar o GPS")
+	}
+}
+
+// Caminho de voz de verdade: mesma função que o listener chama, com as
+// transcrições que o whisper deu no A56.
+func TestVozSocorroMalTranscritoAlerta(t *testing.T) {
+	for _, heard := range []string{"Eva, sou curva!", "Emergência."} {
+		m, _, _, tg := newTestHelp(t, nil, help.Config{})
+		msg := voiceMessage(heard, "oi_eva", true)
+		reply, handled := m.HandleUtterance(ctxWithAudio(), msg)
+		if !handled || reply != replyEmergency {
+			t.Fatalf("%q: reply=%q handled=%v", heard, reply, handled)
+		}
+		waitFor(t, "alerta", func() bool { return strings.Contains(tg.text(), "EMERGÊNCIA") })
 	}
 }
