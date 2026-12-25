@@ -13,6 +13,7 @@ type devFix struct {
 	batOK bool
 	acc   [3]float64
 	sent  []string
+	spoke []string
 	cfg   deviceAlertConfig
 }
 
@@ -25,6 +26,7 @@ func newDevFix(h, mi int) *devFix {
 		battery: func() (batteryInfo, bool) { return f.bat, f.batOK },
 		accel:   func() ([][3]float64, error) { return [][3]float64{f.acc}, nil },
 		send:    func(s string) error { f.sent = append(f.sent, s); return nil },
+		speak:   func(s string) { f.spoke = append(f.spoke, s) },
 	}
 	return f
 }
@@ -231,5 +233,78 @@ func TestParsers(t *testing.T) {
 	}
 	if _, err := parseAccel([]byte(``)); err == nil {
 		t.Fatal("vazio deve dar erro")
+	}
+}
+
+func TestSpeakLowBattery(t *testing.T) {
+	f := newDevFix(10, 0)
+	f.bat = batteryInfo{Pct: 12}
+	f.step(time.Minute)
+	if len(f.spoke) != 1 || f.spoke[0] == "" {
+		t.Fatalf("deve falar 1x: %v", f.spoke)
+	}
+	f.step(20 * time.Minute)
+	if len(f.spoke) != 1 {
+		t.Fatalf("cooldown de 30min: %d", len(f.spoke))
+	}
+	f.step(15 * time.Minute)
+	if len(f.spoke) != 2 {
+		t.Fatalf("repete após 30min: %d", len(f.spoke))
+	}
+	f.bat = batteryInfo{Pct: 12, Charging: true}
+	f.step(time.Hour)
+	if len(f.spoke) != 2 {
+		t.Fatalf("carregando não fala: %d", len(f.spoke))
+	}
+	f.bat = batteryInfo{Pct: 12} // desplugou: fala de novo na hora
+	f.step(time.Minute)
+	if len(f.spoke) != 3 {
+		t.Fatalf("nova queda fala: %d", len(f.spoke))
+	}
+}
+
+func TestSpeakOnlyInWindow(t *testing.T) {
+	f := newDevFix(21, 30)
+	f.bat = batteryInfo{Pct: 10}
+	f.step(time.Minute)
+	if len(f.spoke) != 0 || len(f.sent) != 1 {
+		t.Fatalf("21h30: só Telegram: spoke=%d sent=%d", len(f.spoke), len(f.sent))
+	}
+	f = newDevFix(6, 30)
+	f.bat = batteryInfo{Pct: 10}
+	f.step(time.Minute)
+	if len(f.spoke) != 0 {
+		t.Fatal("6h30 não fala")
+	}
+	f.step(40 * time.Minute) // 7h10
+	if len(f.spoke) != 1 {
+		t.Fatalf("7h10 fala: %d", len(f.spoke))
+	}
+}
+
+func TestSpeakConfigurable(t *testing.T) {
+	f := newDevFix(10, 0)
+	f.cfg.SpeakText = "carrega aí"
+	f.cfg.SpeakCooldownMin = 5
+	f.cfg = f.cfg.withDefaults()
+	f.bat = batteryInfo{Pct: 10}
+	f.step(time.Minute)
+	f.step(6 * time.Minute)
+	if len(f.spoke) != 2 || f.spoke[0] != "carrega aí" {
+		t.Fatalf("%v", f.spoke)
+	}
+	f.cfg.SpeakOff = true
+	f.step(time.Hour)
+	if len(f.spoke) != 2 {
+		t.Fatal("speak_off")
+	}
+}
+
+func TestNoSpeakAboveLow(t *testing.T) {
+	f := newDevFix(10, 0)
+	f.bat = batteryInfo{Pct: 17} // entre 15 e rearm 20
+	f.step(time.Minute)
+	if len(f.spoke) != 0 {
+		t.Fatal("17% não fala")
 	}
 }
