@@ -1,2 +1,3 @@
 lambda/secrets.js
 lambda/node_modules/
+dist/
