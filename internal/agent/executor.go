@@ -114,6 +114,9 @@ type Config struct {
 	OnBlockedCmd func(cmd, reason string)
 	// OnTelegramMsg sends a message via the embedded Telegram bot.
 	OnTelegramMsg func(msg string) error
+	// SystemSuffix is appended to the system prompt (used by voice channels
+	// such as Alexa to force short, speakable answers).
+	SystemSuffix string
 	// OnlyGoalOnAiGatiator restricts /goal command to local gateway.
 	OnlyGoalOnAiGatiator bool
 	// PlainTextOutput tells the model its answer goes to a channel that shows
@@ -950,6 +953,9 @@ func (a *Agent) Execute(task string, goalMode bool) error {
 				"não diga que não sabe. Para dados atualizados, use a ferramenta reminders. " +
 				"Os lembretes são apenas informativos: não pergunte se o remédio já foi tomado.\n\n" + rem
 		}
+	}
+	if a.cfg.SystemSuffix != "" {
+		systemPrompt += "\n\n" + a.cfg.SystemSuffix
 	}
 
 	logEva("USER", "goal=%v task=%s", goalMode, task)
