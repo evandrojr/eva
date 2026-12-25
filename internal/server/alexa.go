@@ -331,6 +331,14 @@ func alexaAgentChat(sessionID, text string) (string, error) {
 		json.Unmarshal(data, &saved)
 	}
 	str := func(k string) string { v, _ := saved[k].(string); return v }
+	// alexa_gateway/alexa_model/alexa_api_key (opcionais) sobrepõem os do EVA só neste canal:
+	// a Alexa corta em ~8 s, então vale apontar para um modelo rápido.
+	pick := func(k string) string {
+		if v := strings.TrimSpace(str("alexa_" + k)); v != "" {
+			return v
+		}
+		return str(k)
+	}
 	maxCtx := 8000
 	if v, ok := saved["max_context_tokens"].(float64); ok && v > 0 {
 		maxCtx = int(v)
@@ -344,9 +352,9 @@ func alexaAgentChat(sessionID, text string) (string, error) {
 		ag = agent.New(agent.Config{
 			Yes:              true,
 			PermInternet:     true,
-			Gateway:          str("gateway"),
-			Model:            str("model"),
-			APIKey:           str("llm_api_key"),
+			Gateway:          pick("gateway"),
+			Model:            pick("model"),
+			APIKey:           pick("llm_api_key"),
 			FirecrawlKey:     str("firecrawl"),
 			MaxContextTokens: maxCtx,
 			SystemSuffix:     alexaVoicePrompt,

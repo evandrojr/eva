@@ -4,9 +4,9 @@
       "locales": {
         "pt-BR": {
           "name": "Eva",
-          "summary": "Conversa por voz com a Eva.",
+          "summary": "Conversa por voz com Eva.",
           "description": "Skill de uso pessoal (não publicada): conversa por voz com o assistente EVA.",
-          "examplePhrases": ["Alexa, abrir eva", "Alexa, fala com a eva", "Alexa, pedir para a eva"],
+          "examplePhrases": ["Alexa, abrir eva", "Alexa, abre eva", "Alexa, pedir para eva"],
           "keywords": ["eva"]
         }
       },

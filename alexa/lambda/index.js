@@ -16,7 +16,7 @@ try {
 
 const say = (t) => slow(t, cfg.PROSODY);
 const REPROMPT = 'Pode falar, estou ouvindo.';
-const FALHA = 'Desculpe, não consegui falar com a Eva agora. Tente de novo daqui a pouco, ou chame o Júnior.';
+const FALHA = 'Desculpe, não consegui falar com Eva agora. Tente de novo daqui a pouco, ou chame Júnior.';
 const PENDENTE = 'Ainda estou pensando. Quando quiser a resposta, diga: pode falar.';
 
 // Id estável por usuário: a conversa e a memória continuam entre uma abertura e outra.
@@ -76,7 +76,7 @@ async function converse(handlerInput, text) {
 
 const LaunchRequestHandler = {
   canHandle: (h) => Alexa.getRequestType(h.requestEnvelope) === 'LaunchRequest',
-  handle: (h) => reply(h, `Oi, ${cfg.NOME}! Eu sou a Eva. Pode falar, estou ouvindo.`),
+  handle: (h) => reply(h, `Oi, ${cfg.NOME}! Eu sou Eva. Pode falar, estou ouvindo.`),
 };
 
 const ConversaHandler = {

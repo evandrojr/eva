@@ -1,10 +1,11 @@
 # EVA na Alexa
 
-Permite que a mãe diga **"Alexa, fala com a Eva"** e converse por voz. A Alexa só leva a
-fala até o EVA e devolve a resposta falada. Persona, memória e regras de saúde ficam no EVA.
+Permite que Dona Zete diga **"Alexa, abrir eva"** e converse por voz. A Alexa só leva a
+fala até o EVA do celular dela e devolve a resposta falada. Persona, memória e regras de saúde ficam no EVA.
 
 ```
-Echo ──► Alexa (nuvem) ──► skill "Eva" (Lambda, Alexa-hosted) ──HTTPS + token──► EVA (mara) ──► opengate ──► LLM
+Echo ─► Alexa ─► skill "Eva" (Alexa-hosted) ─HTTPS+Bearer─► Tailscale Funnel (serpro-01570196)
+     ─► alexa-relay 127.0.0.1:11315 ─tailnet─► EVA do A56 :11314 (só rotas /api/alexa) ─► opengate ─► LLM
 ```
 
 ## Decisão de arquitetura
@@ -18,101 +19,89 @@ Echo ──► Alexa (nuvem) ──► skill "Eva" (Lambda, Alexa-hosted) ──
 Escolha: **(a)**. É a mais simples que mantém um único cérebro. A skill é privada (modo
 desenvolvimento), nunca publicada.
 
-### Onde roda o EVA da Alexa
+### Onde roda (deploy atual, verificado em 2026-12-25)
 
-O Tailscale Funnel precisa de um nó Linux/macOS/Windows. O app Tailscale do Android não
-serve de ponto de Funnel (confirme na documentação atual). Por isso o endpoint roda no **mara**
-(antiX, sempre ligado), em uma segunda instância do EVA:
-
-- a memória é lida de `~/.eva/default/memory.md` **do mara**. Sincronize esse arquivo a partir do celular
-  da mãe (Syncthing ou `rsync` por Tailscale, só no sentido celular → mara);
-- no canal de voz o EVA **não tem shell nem acesso a arquivos** (só leitura de memória, hora e busca na web), então
-  não grava nada na memória do mara;
-- o mara precisa alcançar o LLM. O opengate daqui escuta só em `127.0.0.1:2211`. Opções: rodar um opengate
-  no mara, ou escutar no IP Tailscale desta máquina (rede privada, **nunca** na internet) e apontar o `gateway` do
-  mara para ele. Não use Funnel no opengate.
+- **EVA do A56 (Termux, `a56-de-maria`, 100.64.159.34)**: `~/bin/eva-start` exporta `EVA_ALEXA_ADDR=0.0.0.0:11314`,
+  listener que só tem `/api/alexa/chat` e `/api/alexa/result` (o resto dá 404). Token em `"alexa_token"` de `~/.eva/config.json`.
+- **Memória da mãe**: `~/.eva/alexa/memory.md` no A56 (modelo em `alexa/persona/memory-mae.md`). Só o canal Alexa usa esse
+  arquivo; a Web UI e o Telegram continuam com `~/.eva/default/memory.md`. Ordem: `EVA_ALEXA_MEMORY`, `"alexa_memory"` no
+  config, `~/.eva/alexa/memory.md`; se não existir, cai na memória padrão.
+- **Persona**: o prompt de voz trata por Dona Zete e não usa artigo antes de nomes ("Júnior ligou", não "o Júnior").
+- **Modelo rápido só para a Alexa**: `"alexa_gateway"`, `"alexa_model"`, `"alexa_api_key"` no config sobrepõem os do EVA neste canal.
+  No A56: `http://100.84.89.38:2211/v1/chat/completions` (opengate do host, só tailnet) com `deepseek/deepseek-flash`
+  (~2 s). O caminho padrão do celular (opengate local → `bailian-cli/qwen3.8-flash`) estava em cooldown e passaria dos 8 s da Alexa.
+- **HTTPS público**: o app Tailscale do Android não faz Funnel. O Funnel roda no host `serpro-01570196`
+  (`https://serpro-01570196.tail7e59ee.ts.net`) e aponta para `alexa-relay` (`alexa/relay/`, serviço de usuário
+  `alexa-relay.service`), que repassa só os dois caminhos ao A56. Funnel direto para o IP do celular não funcionou
+  (`proxy error: context canceled`). **O host precisa estar ligado e na tailnet**; se ele cair, a skill diz "não consegui falar com Eva".
 
 ## O que o EVA ganhou
 
 Rotas em `internal/server/alexa.go`:
 
-- `POST /api/alexa/chat` com `{"text": "...", "session_id": "..."}` devolve `{"reply": "...", "pending": false}`.
+- `POST /api/alexa/chat` com `{"text": "...", "session_id": "...", "wait_ms": 7000}` devolve `{"reply": "...", "pending": false}`.
 - `GET /api/alexa/result?session_id=...` busca a resposta de uma conversa que ficou pendente.
+- `Authorization: Bearer <token>` (tempo constante). Token de `EVA_ALEXA_TOKEN` ou `"alexa_token"`; sem token ou com menos de
+  24 caracteres, 503. Texto até 500 caracteres, corpo até 8 KB, `session_id` filtrado para `[A-Za-z0-9._:-]`.
+- Resposta limpa para voz (`cleanForVoice`: sem markdown, links, emojis; máx. 600 caracteres). Acima de `wait_ms`
+  (padrão 6 s, máx. 7 s) devolve `pending: true` e a skill busca depois.
 
-Detalhes:
-
-- Autenticação `Authorization: Bearer <token>`, comparação em tempo constante. O token vem de `EVA_ALEXA_TOKEN` ou de
-  `"alexa_token"` em `~/.eva/config.json`. Sem token, ou com menos de 24 caracteres, as rotas respondem 503.
-- Texto até 500 caracteres, corpo até 8 KB, `session_id` filtrado para `[A-Za-z0-9._:-]`.
-- Mesmo agente do EVA (gateway, modelo e chave de `~/.eva/config.json`; memória padrão). Um bloco extra no
-  prompt pede voz: até 3 frases curtas, sem markdown, e as regras de saúde (nunca mexer em dose, tontura forte,
-  fala enrolada, dor no peito, queda ou sangramento: avisar o Júnior e, se grave, ligar 192).
-- A resposta passa por `cleanForVoice` (sem markdown, links, emojis, máx. 600 caracteres).
-- Se o LLM demorar mais que `wait_ms` (padrão 6 s, máx. 7 s), a rota devolve `pending: true`, o trabalho continua
-  em segundo plano e a skill busca depois em `/api/alexa/result`.
-- `EVA_ALEXA_ADDR=127.0.0.1:11314` abre um listener extra **só com essas duas rotas**. É ele que deve ir para a
-  internet. A Web UI (terminal, arquivos, configuração) nunca deve ser exposta.
-
-## O que o dono precisa fazer
-
-É preciso ter **um Echo** (ou outro aparelho com Alexa) na casa da mãe, ligado ao Wi-Fi e à conta Amazon
-que será usada para o teste. Skill em modo desenvolvimento só roda em aparelhos da mesma conta do desenvolvedor.
-Se a conta da mãe for outra, use a conta de desenvolvedor dela, ou convide-a como testadora (Console → aba Distribution/Teste).
-
-### 1. Preparar o EVA no mara
+## Operação
 
 ```bash
-# token forte (guarde, vai para a skill também)
-openssl rand -hex 32
+# host: relay + funnel
+systemctl --user status alexa-relay
+tailscale funnel status            # https://serpro-01570196.tail7e59ee.ts.net -> http://127.0.0.1:11315
+tailscale funnel --https=443 off   # desliga a exposição
 
-# no mara, na unidade do serviço do EVA (ex.: systemctl edit eva):
-[Service]
-Environment=EVA_ALEXA_TOKEN=<token>
-Environment=EVA_ALEXA_ADDR=127.0.0.1:11314
+# teste de fora (deve dar 401 sem token, 404 na raiz)
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://serpro-01570196.tail7e59ee.ts.net/api/alexa/chat -d '{}'
 
-curl -s -X POST http://127.0.0.1:11314/api/alexa/chat \
-  -H "Authorization: Bearer <token>" -H 'Content-Type: application/json' \
-  -d '{"text":"bom dia","session_id":"teste"}'
+# simulação ponta a ponta: envelope Alexa -> lambda/index.js -> Funnel -> EVA do A56
+EVA_URL=https://serpro-01570196.tail7e59ee.ts.net EVA_TOKEN=$(cat ~/.eva/alexa-token-mae.txt) \
+  node alexa/scripts/simulate.js Fala_oque "remédio eu tomo às oito horas"
 ```
 
-Sem o token a resposta deve ser 401. Ajuste também `~/.eva/default/memory.md` do mara com a persona
-e a rotina da mamãe (copie a seção de regras do `spec-eva-cuidado-mamae.md`).
+Trocar o token: `openssl rand -hex 32`, grave em `"alexa_token"` no A56, mate o EVA (`kill $(cat ~/.eva/eva.pid)`; o watchdog
+religa em 20 s) e atualize `secrets.js` na skill. O token atual está só em `~/.eva/alexa-token-mae.txt` (host, 600), no config do A56
+e em `alexa/lambda/secrets.js` (fora do Git).
 
-### 2. Expor com segurança (Tailscale Funnel)
+## O que o dono precisa fazer (login Amazon é seu)
 
-No painel admin do Tailscale, ative HTTPS e Funnel para o mara (`nodeAttrs` com `funnel`). No mara:
+Precisa de um Echo na casa da mãe ligado à **mesma conta Amazon** da conta de desenvolvedor (skill em desenvolvimento só roda
+nos aparelhos dessa conta; se for outra conta, convide-a como testadora em Distribution → Beta test).
+
+Antes: `alexa/scripts/package.sh` gera `alexa/dist/eva-lambda.zip` (código + `secrets.js` já preenchido) e
+`alexa/dist/eva-skill-package.zip`.
+
+### Caminho A: console (sem instalar nada)
+
+1. <https://developer.amazon.com/alexa/console/ask> → **Create Skill**: nome `Eva`, **Portuguese (BR)**, **Custom**,
+   **Alexa-hosted (Node.js)**, **Start from scratch**.
+2. **Build → Interaction Model → JSON Editor**: cole `alexa/skill-package/interactionModels/custom/pt-BR.json` → **Save** → **Build skill**.
+3. **Build → Permissions**: ative **Reminders**.
+4. **Code → Import Code**: escolha `alexa/dist/eva-lambda.zip` (substitui os arquivos de `lambda/`) → **Deploy**.
+5. **Test** → "Development" → digite `abrir eva` e depois `o que remédio eu tomo às oito horas`. Deve responder em ~5 s.
+
+### Caminho B: ask-cli (login interativo seu no navegador)
 
 ```bash
-tailscale funnel --bg 11314     # publica https://mara.<tailnet>.ts.net -> 127.0.0.1:11314
-tailscale funnel status
+npx ask-cli@2 configure            # abre o navegador para o login Amazon; sem AWS (Alexa-hosted)
+npx ask-cli@2 new                  # Node.js, Alexa-hosted, pt-BR, nome Eva -> cria a pasta com git
+cd Eva
+cp ../alexa/skill-package/skill.json skill-package/
+cp ../alexa/skill-package/interactionModels/custom/pt-BR.json skill-package/interactionModels/custom/
+cp ../alexa/lambda/{index,config,prefixes,speech,eva-client,reminders,secrets}.js ../alexa/lambda/package.json lambda/
+git add -A && git commit -m "Eva" && git push   # o push publica no ambiente de desenvolvimento
+npx ask-cli@2 dialog -l pt-BR      # teste: "abrir eva"
 ```
 
-Teste de fora da Tailscale (por exemplo, celular no 4G):
-
-- `https://mara.<tailnet>.ts.net/api/alexa/chat` sem token deve dar 401;
-- `https://mara.<tailnet>.ts.net/` deve dar 404 (a Web UI não está ali).
-
-Alternativa: Cloudflare Tunnel ou ngrok apontando para `127.0.0.1:11314` (exige conta; aponte só para essa porta).
-Para desligar: `tailscale funnel reset`. Para trocar o token: mude `EVA_ALEXA_TOKEN`, reinicie o EVA e atualize a skill.
-
-### 3. Criar a skill no console da Amazon
-
-1. Entre em <https://developer.amazon.com/alexa/console/ask> com a conta Amazon do Echo (cria a conta de desenvolvedor, grátis).
-2. **Create Skill** → nome `Eva`, locale **Portuguese (BR)**, tipo **Custom**, hosting **Alexa-hosted (Node.js)**,
-   região padrão. Template **Start from scratch**.
-3. Aba **Build** → **JSON Editor** → cole o conteúdo de `alexa/skill-package/interactionModels/custom/pt-BR.json`
-   → **Save** → **Build Skill**. (Invocation Name `eva`; mude no JSON se a Alexa confundir.)
-4. Aba **Code** (editor): substitua `index.js`, `package.json` e crie `config.js`, `prefixes.js`, `speech.js`,
-   `eva-client.js`, `reminders.js` com os arquivos de `alexa/lambda/`. Crie `secrets.js` a partir de `secrets.example.js` com a
-   URL do Funnel e o token. Ajuste `NOME`, `PROSODY` e `LEMBRETES` em `config.js`. **Save** → **Deploy**.
-   (A pasta de testes `lambda/test` não precisa ser colada.)
-5. Em **Build → Permissions**, ative **Reminders**.
-6. Aba **Test** → "Development". Digite ou fale `abrir eva`.
+Não envie para certificação: é skill pessoal (`skill.json` já diz isso).
 
 ### 4. Ligar no Echo da mãe
 
 Com o Echo na mesma conta Amazon, a skill em desenvolvimento já funciona nele. Diga **"Alexa, abrir eva"** ou
-**"Alexa, fala com a eva"**.
+**"Alexa, pedir para eva ..."**.
 
 No app Alexa, para ela: **Mais → Configurações → Configurações da conta → Modo de conversa continuada**
 (Follow-Up Mode) e volume do Echo mais alto. A skill já fala devagar e em volume alto (SSML), mas o volume
@@ -127,7 +116,7 @@ Para refazer, apague os antigos no app Alexa (Lembretes) antes, senão duplica.
 
 ## Limitações
 
-- **Frase de abertura obrigatória.** Skill personalizada precisa de "Alexa, abrir eva" ou "fala com a eva". Depois disso a
+- **Frase de abertura obrigatória.** Skill personalizada precisa de "Alexa, abrir eva" ou "pedir para eva". Depois disso a
   sessão fica aberta e ela fala sem repetir "Alexa", mas o Echo fecha a sessão após cerca de 8 s de silêncio
   (e uma repetição de pergunta). Uma Rotina da Alexa pode abrir a skill por uma frase mais curta (ex.: "Alexa, Eva"),
   configurada no app Alexa; isso ainda abre a skill, não é fala livre.
@@ -141,9 +130,9 @@ Para refazer, apague os antigos no app Alexa (Lembretes) antes, senão duplica.
 - Lembretes: só podem ser criados dentro de uma sessão aberta pelo usuário. Confirme na documentação atual da Amazon
   que a API de Reminders aceita `pt-BR` no seu Echo.
 - O Echo e a skill não conseguem alertar a mãe por iniciativa própria fora dos lembretes agendados.
-- Memória: a conversa por voz fica na memória em processo do mara (some ao reiniciar); o Júnior não a vê no celular dela.
+- Memória: a conversa por voz fica na memória em processo do EVA do A56 (some ao reiniciar); não aparece na Web UI nem no Telegram.
 - Segurança: quem tiver o token manda texto ao EVA (que gasta LLM). Guarde o token só em `secrets.js` e no serviço
-  do mara. `secrets.js` fica no repositório privado da skill dentro da conta Amazon.
+  do A56. `secrets.js` fica no repositório privado da skill dentro da conta Amazon.
 
 ## Testes
 
