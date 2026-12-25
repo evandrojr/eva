@@ -30,6 +30,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/eva/agent/internal/help"
@@ -99,6 +100,7 @@ type helpManager struct {
 	seen        map[string]bool        // event_ids já tratados
 	activeCalls map[string]*callTrack  // chamadas 1:1 em andamento, por call_id
 	lastWak     time.Time
+	idSeq       atomic.Int64 // sem m.mu: newID é chamado dentro de updateLog
 
 	listenCancel context.CancelFunc
 	listenCfg    help.Config
@@ -408,7 +410,9 @@ func (m *helpManager) logCancelled(text string) {
 }
 
 func (m *helpManager) newID() string {
-	return fmt.Sprintf("help-%s-%03d", m.now().Format("20060102-150405"), m.now().Nanosecond()/1e6)
+	// O contador evita IDs iguais para dois pedidos no mesmo milissegundo.
+	seq := m.idSeq.Add(1)
+	return fmt.Sprintf("help-%s-%03d-%d", m.now().Format("20060102-150405"), m.now().Nanosecond()/1e6, seq)
 }
 
 // ── Envio ───────────────────────────────────────────────────────────────────
@@ -1111,6 +1115,32 @@ func (m *helpManager) handleTest(w http.ResponseWriter, r *http.Request) {
 	}
 	id := m.submit(level, "teste do EVA, pode ignorar", nil, 0, true)
 	json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": id, "level": string(level)})
+}
+
+// HandleText trata um pedido escrito (chat do EVA). Só ajuda e emergência
+// alertam; recado e conversa seguem para o agente. Sem confirmação.
+func (m *helpManager) HandleText(text string) (reply string, handled bool) {
+	cfg := m.reload()
+	if cfg.Disabled {
+		return "", false
+	}
+	res := help.Classify(text)
+	if res.Level != help.LevelAjuda && res.Level != help.LevelEmergency {
+		return "", false
+	}
+	if !m.canNotify(cfg) {
+		return "Não consegui avisar seu filho. Ligue para ele ou para o SAMU, 192.", true
+	}
+	m.submit(res.Level, text, nil, 0)
+	if res.Level == help.LevelEmergency {
+		return replyEmergency, true
+	}
+	return replyAjuda, true
+}
+
+// helpTextHook é chamado pelo chat escrito do EVA antes do agente.
+func helpTextHook(text string) (string, bool) {
+	return theHelp.HandleText(text)
 }
 
 // helpVoiceHook é chamado por handleVoiceUtterance.
