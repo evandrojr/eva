@@ -40,11 +40,22 @@ type Config struct {
 	CallTimeoutSec   int `json:"call_timeout_sec,omitempty"`   // 60
 	DedupeSec        int `json:"dedupe_sec,omitempty"`         // 120
 
+	// Contatos para ligar em sequência na emergência (help.json). Vazio =
+	// só recipient_phone. "pending": true = número a confirmar, não liga.
+	EmergencyContacts []EmergencyContact `json:"emergency_contacts,omitempty"`
+
 	// Reservado: o dia 1 NÃO liga para o 192 em nenhuma hipótese.
 	Emergency192 bool `json:"emergency_192"`
 
 	// Desliga o pedido de ajuda sem apagar a configuração.
 	Disabled bool `json:"disabled,omitempty"`
+}
+
+// EmergencyContact é uma pessoa para quem o celular liga na emergência.
+type EmergencyContact struct {
+	Name    string `json:"name"`
+	Phone   string `json:"phone"`
+	Pending bool   `json:"pending,omitempty"` // número a confirmar: não liga
 }
 
 // ConfigPath é ~/.eva/matrix.json.

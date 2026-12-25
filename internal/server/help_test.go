@@ -211,6 +211,8 @@ func newTestHelp(t *testing.T, hs *fakeHS, cfg help.Config) (*helpManager, *runR
 	m.encodeOgg = func(pcm []int16, _ int) ([]byte, error) { return []byte("OGG"), nil }
 	m.transcribe = func(b []byte) (string, error) { return "transcrição de " + string(b), nil }
 	m.ajudaWait = 150 * time.Millisecond
+	m.callPoll = 5 * time.Millisecond
+	m.callMaxWait = 100 * time.Millisecond
 	m.locate = func() (*phoneLocation, error) {
 		return &phoneLocation{Latitude: -12.992087, Longitude: -38.478162, Accuracy: 20, Source: "gps", At: m.now()}, nil
 	}
