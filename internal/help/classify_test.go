@@ -32,6 +32,7 @@ func TestClassify(t *testing.T) {
 		{"Eva, sou curva!", LevelEmergency, ""},
 		{"Emergência.", LevelEmergency, ""},
 		{"Eva, só corro", LevelEmergency, ""},
+		{"Só Corvo!", LevelEmergency, ""},
 		{"socorre", LevelEmergency, ""},
 		{"socorra", LevelEmergency, ""},
 		{"Eva, socoro", LevelEmergency, ""},
