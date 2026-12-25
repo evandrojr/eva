@@ -529,7 +529,7 @@ func (m *helpManager) deliver(e HelpLogEntry, level help.Level, pcm []int16, rat
 	}()
 	cfg, cl := m.config()
 	sentAt, _ := time.Parse(time.RFC3339, e.SentAt)
-	text := helpMessageText(e, sentAt)
+	text := helpMessageText(e, sentAt.In(phoneZone()))
 
 	// 1. Mensagem e áudio: Telegram e, se configurado, Matrix.
 	tgOK := m.sendTelegram(cfg, e, text, pcm, rate)
@@ -1175,6 +1175,7 @@ func (m *helpManager) sendLocation(cfg help.Config, e HelpLogEntry) {
 		sd.SendMessage(chat, "EVA: não consegui a localização GPS do celular dela agora ("+fmt.Sprint(r.err)+"). Ligue para ela.")
 		return
 	}
+	r.l.At = r.l.At.In(phoneZone())
 	if err := sd.SendMessage(chat, "EVA: localização dela neste alerta\n"+formatLocation(r.l)); err != nil {
 		m.event(e.ID, "", "Telegram: localização (texto) falhou: "+botTokenRe.ReplaceAllString(err.Error(), "bot<token>"))
 	} else {
@@ -1185,4 +1186,29 @@ func (m *helpManager) sendLocation(cfg help.Config, e HelpLogEntry) {
 			m.event(e.ID, "", "Telegram: pin de localização falhou: "+botTokenRe.ReplaceAllString(err.Error(), "bot<token>"))
 		}
 	}
+}
+
+var (
+	phoneZoneOnce sync.Once
+	phoneZoneLoc  *time.Location
+)
+
+// phoneZone é o fuso do aparelho para o horário mostrado ao filho. No Termux
+// o Go não acha o fuso (sem $TZ nem /etc/localtime) e time.Local vira UTC;
+// então lê o fuso do Android (persist.sys.timezone).
+func phoneZone() *time.Location {
+	phoneZoneOnce.Do(func() {
+		phoneZoneLoc = time.Local
+		if os.Getenv("TZ") != "" || time.Local.String() != "UTC" {
+			return
+		}
+		out, err := exec.Command("getprop", "persist.sys.timezone").Output()
+		if err != nil {
+			return
+		}
+		if l, err := time.LoadLocation(strings.TrimSpace(string(out))); err == nil {
+			phoneZoneLoc = l
+		}
+	})
+	return phoneZoneLoc
 }
