@@ -56,6 +56,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/eva/agent/internal/agent"
@@ -516,12 +517,11 @@ func voiceMessage(text, wakeWord string, wakeTriggered bool) string {
 	return ""
 }
 
-// handleVoiceUtterance é o Handler do listener: serializa as falas, manda
-// para o agente, responde falando e registra na conversa persistida.
+// handleVoiceUtterance é o Handler do listener. O pedido de ajuda é tratado
+// na hora; o agente roda em segundo plano para o ouvido não ficar surdo
+// enquanto o LLM pensa (um "socorro" nesse meio tempo precisa ser ouvido).
+// voiceMu serializa só a fala (TTS) e o registro da conversa.
 func handleVoiceUtterance(ctx context.Context, text string) error {
-	voiceMu.Lock()
-	defer voiceMu.Unlock()
-
 	settings := loadVoiceSettings()
 	msg := voiceMessage(text, settings.WakeWord, listener.WakeTriggered(ctx))
 	if msg == "" {
@@ -532,17 +532,34 @@ func handleVoiceUtterance(ctx context.Context, text string) error {
 	// Pedido de ajuda ao filho: regras determinísticas, antes do agente.
 	if reply, handled := helpVoiceHook(ctx, msg); handled {
 		if reply != "" {
+			voiceMu.Lock()
 			appendVoiceConversation(msg, reply)
 			helpSpeak(reply)
+			voiceMu.Unlock()
 		}
 		return nil
 	}
 
-	reply := runVoiceAgent(msg)
-	appendVoiceConversation(msg, reply)
-	speakVoice(speakable(reply), settings)
+	if !voiceAgentBusy.CompareAndSwap(false, true) {
+		log.Printf("[VOICE] agente ocupado com a fala anterior: ignorada")
+		voiceMu.Lock()
+		speakVoice("Ainda estou pensando na pergunta anterior.", settings)
+		voiceMu.Unlock()
+		return nil
+	}
+	go func() {
+		defer voiceAgentBusy.Store(false)
+		reply := runVoiceAgent(msg)
+		voiceMu.Lock()
+		defer voiceMu.Unlock()
+		appendVoiceConversation(msg, reply)
+		speakVoice(speakable(reply), settings)
+	}()
 	return nil
 }
+
+// voiceAgentBusy: uma pergunta ao agente por vez pela voz.
+var voiceAgentBusy atomic.Bool
 
 // runVoiceAgent espelha o telegramAgentFn: cria/reaproveita o agente da
 // sessão "voz" com a configuração salva e devolve a resposta em texto.

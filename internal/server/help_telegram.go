@@ -36,10 +36,14 @@ func defaultTelegramSender(cfg help.Config) (tgSender, int64) {
 	if chat == 0 && len(tc.AllowedUsers) > 0 {
 		chat = tc.AllowedUsers[0]
 	}
-	if tc.Token == "" || chat == 0 {
+	token := tc.Token
+	if cfg.TelegramToken != "" {
+		token = cfg.TelegramToken
+	}
+	if token == "" || chat == 0 {
 		return nil, 0
 	}
-	return telegram.New(tc.Token, nil), chat
+	return telegram.New(token, nil), chat
 }
 
 // telegramHelpInterceptor liga o bot ao pedido de ajuda.

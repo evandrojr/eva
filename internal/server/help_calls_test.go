@@ -119,3 +119,14 @@ func TestRegistroDeChamadas(t *testing.T) {
 		t.Error(maskPhone("+5571982864766"))
 	}
 }
+
+func TestTelegramTokenSoDoHelpJSON(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // sem telegram.json: o bot não sobe
+	if sd, _ := defaultTelegramSender(help.Config{TelegramChatID: jrChat}); sd != nil {
+		t.Fatal("sem token não há remetente")
+	}
+	sd, chat := defaultTelegramSender(help.Config{TelegramChatID: jrChat, TelegramToken: "123:abc"})
+	if sd == nil || chat != jrChat {
+		t.Fatalf("sd=%v chat=%d", sd, chat)
+	}
+}

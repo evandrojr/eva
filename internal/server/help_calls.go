@@ -83,8 +83,8 @@ func (m *helpManager) callContacts(cfg help.Config, e HelpLogEntry) {
 		return
 	}
 	if !m.has("termux-telephony-call") {
+		// O texto do alerta já diz que este aparelho não liga.
 		m.event(e.ID, "falhou", "ligação indisponível (sem termux-telephony-call)")
-		m.notifyTG(cfg, "EVA: não consegui ligar para ninguém (termux-telephony-call indisponível).")
 		return
 	}
 	for i, c := range contacts {

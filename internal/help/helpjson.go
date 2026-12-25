@@ -20,6 +20,9 @@ func Overlay(base, over Config) Config {
 	if over.TelegramChatID != 0 {
 		base.TelegramChatID = over.TelegramChatID
 	}
+	if over.TelegramToken != "" {
+		base.TelegramToken = over.TelegramToken
+	}
 	if over.DeviceName != "" {
 		base.DeviceName = over.DeviceName
 	}
