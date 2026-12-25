@@ -1,6 +1,9 @@
 package telegram
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseSpeak(t *testing.T) {
 	cases := []struct {
@@ -90,5 +93,31 @@ func TestHandleRemindersToggle(t *testing.T) {
 	off := NewCommandHandler(nil, []int64{1}, nil, nil)
 	if got := off.Handle(1, 1, "/lembretes-off"); got != "Lembretes não disponível." {
 		t.Errorf("sem função deveria avisar: %q", got)
+	}
+}
+
+func TestHandleLocalizacao(t *testing.T) {
+	var got []int64
+	h := NewCommandHandler(nil, []int64{1}, nil, nil)
+	h.SetLocationFn(func(chat int64) string { got = append(got, chat); return "" })
+	for _, in := range []string{"/localizacao", "/loc", "/loc@EvaBot", "\u200e/localizacao"} {
+		h.Handle(42, 1, in)
+	}
+	if len(got) != 4 || got[0] != 42 {
+		t.Fatalf("got %v", got)
+	}
+	if r := h.Handle(42, 99, "/loc"); r != "⛔ Acesso negado." || len(got) != 4 {
+		t.Errorf("usuário não autorizado: %q %v", r, got)
+	}
+	h.Handle(42, 1, "/locais") // não é /loc
+	if len(got) != 4 {
+		t.Error("/locais não deve acionar")
+	}
+}
+
+func TestHandleLocalizacaoIndisponivel(t *testing.T) {
+	h := NewCommandHandler(nil, []int64{1}, nil, nil)
+	if r := h.Handle(1, 1, "/loc"); !strings.Contains(r, "não disponível") {
+		t.Error(r)
 	}
 }
