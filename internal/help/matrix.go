@@ -32,6 +32,10 @@ type Config struct {
 	RecipientPhone string `json:"recipient_phone,omitempty"`
 	// Chat do Telegram do Júnior; vazio = primeiro de allowed_users do telegram.json.
 	TelegramChatID int64 `json:"telegram_chat_id,omitempty"`
+	// Token só para enviar o alerta (help.json), sem ligar o bot: serve para
+	// um segundo aparelho (notebook) usar o mesmo bot sem disputar o
+	// getUpdates com o celular. Vazio = token do telegram.json.
+	TelegramToken string `json:"telegram_token,omitempty"`
 
 	DeviceName string `json:"device_name,omitempty"` // "A56 da dona Zete"
 

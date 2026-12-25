@@ -74,6 +74,8 @@ Enquanto há pedido aberto (enviado há menos de 30 min), o que o Júnior escrev
 ```
 
 - `telegram_chat_id` (opcional no help.json): chat do Júnior. Padrão: primeiro de `allowed_users` do `~/.eva/telegram.json`.
+- `telegram_token` (opcional no help.json): token usado só para mandar o alerta, sem ligar o bot. É para o notebook usar o mesmo bot do celular sem disputar o `getUpdates` (no notebook não há `telegram.json`; `telegram_chat_id` é obrigatório nesse caso). As respostas do Júnior chegam no celular, não no notebook.
+- Aparelho sem `termux-telephony-call` (notebook): o alerta diz "este aparelho não faz ligações. Ligue você para ela." Sem `termux-location`: uma mensagem diz que não há GPS.
 - `disabled: true` desliga tudo. O número não tem valor padrão no código.
 - `~/.eva/matrix.json` é obrigatório para a chamada 1:1; sem ele o EVA usa só Telegram e a reserva do celular. Se existir e estiver pronto, o texto e o áudio também vão para a sala Matrix e respostas de texto lá também valem. Não existir não é erro para o Telegram.
 
