@@ -107,7 +107,7 @@ test('handler: EVA fora do ar gera aviso falado, sem erro', async () => {
     type: 'IntentRequest',
     intent: { name: 'AMAZON.YesIntent', confirmationStatus: 'NONE' },
   }));
-  assert.match(res.response.outputSpeech.ssml, /não consegui falar com a Eva/);
+  assert.match(res.response.outputSpeech.ssml, /não consegui falar com Eva/);
 });
 
 test('handler: pendente orienta a dizer "pode falar"', async () => {

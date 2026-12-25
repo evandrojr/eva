@@ -1,0 +1,11 @@
+[Unit]
+Description=Relay Alexa -> EVA do celular (Tailscale)
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/alexa-relay -listen 127.0.0.1:11315 -target http://100.64.159.34:11314
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
