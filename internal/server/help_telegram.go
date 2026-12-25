@@ -43,7 +43,12 @@ func defaultTelegramSender(cfg help.Config) (tgSender, int64) {
 }
 
 // telegramHelpInterceptor liga o bot ao pedido de ajuda.
-func telegramHelpInterceptor(msg *telegram.TGMessage) bool { return theHelp.onTelegram(msg) }
+func telegramHelpInterceptor(msg *telegram.TGMessage) bool {
+	if theDevice != nil {
+		theDevice.Touch()
+	}
+	return theHelp.onTelegram(msg)
+}
 
 func runPipe(timeout time.Duration, in []byte, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
