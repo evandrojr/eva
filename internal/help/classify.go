@@ -77,6 +77,10 @@ var emergencyPhrases = []string{
 	"nao consigo me mexer", "nao consigo mexer",
 	"falta de ar", "nao consigo respirar",
 	"eu cai", "acabei de cair", "cai no chao", "cai da cama", "cai e", "me machuquei",
+	"me socorre", "me socorra", "me socorram", "socorre", "me acuda", "me acudam",
+	"estou caida", "to caida", "tou caida", "fui ao chao", "desmaiei", "vou desmaiar",
+	"chama o samu", "chama a ambulancia", "chama uma ambulancia", "chame o samu", "chame uma ambulancia",
+	"estou sangrando", "to sangrando",
 }
 
 var ajudaPhrases = []string{
@@ -84,6 +88,32 @@ var ajudaPhrases = []string{
 	"preciso de ajuda", "preciso de voce", "preciso do meu filho",
 	"nao estou bem", "nao to bem", "nao tou bem", "nao me sinto bem",
 	"estou me sentindo mal", "me sentindo mal",
+	"me ajudem", "me ajude", "alguem me ajuda", "alguem me ajude",
+}
+
+// Palavras que, depois de "me ajuda", mostram um pedido comum ("me ajuda a
+// ligar a TV"), não uma emergência.
+var ajudaTarefa = map[string]bool{
+	"a": true, "com": true, "para": true, "pra": true, "em": true, "no": true, "na": true,
+	"ao": true, "de": true, "nisso": true, "nessa": true, "nesse": true,
+}
+
+// pedidoAjudaDireto é "me ajuda" (ou "ajuda" sozinha) em fala curta, com ou
+// sem "por favor"/"aqui"/"agora". "me ajuda a/com ..." (tarefa) não conta.
+func pedidoAjudaDireto(words []string) bool {
+	if len(words) > 6 {
+		return false
+	}
+	for i, w := range words {
+		if w != "ajuda" || (i == 0 && len(words) > 2) || (i > 0 && words[i-1] != "me") {
+			continue
+		}
+		if i+1 < len(words) && ajudaTarefa[words[i+1]] {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // Prefixos de recado (normalizados). A mensagem é o que vem depois, sem um
@@ -136,6 +166,9 @@ func Classify(text string) Result {
 		if containsPhrase(n, p) {
 			return Result{Level: LevelAjuda, Matched: p}
 		}
+	}
+	if pedidoAjudaDireto(words) {
+		return Result{Level: LevelAjuda, Matched: "me ajuda"}
 	}
 	return Result{}
 }

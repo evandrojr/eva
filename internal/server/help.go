@@ -47,6 +47,17 @@ const (
 	defaultAjudaEscalte = 5 * time.Minute
 	defaultCallTimeout  = 60 * time.Second
 	defaultDedupe       = 2 * time.Minute
+	// Cooldown de alerta: dois alertas do mesmo nível em menos de 60 s (a
+	// mesma fala repetida ou re-transcrita) viram um só.
+	alertCooldown = 60 * time.Second
+	// Tempo máximo esperando o GPS; o alerta de texto sai antes, sem esperar.
+	locationWait = 90 * time.Second
+)
+
+// Respostas calmas, faladas depois de avisar o filho.
+const (
+	replyEmergency = "Calma, dona Zete, estou aqui com a senhora. Já avisei seu filho agora mesmo. Se for algo grave, ligue para o SAMU, um nove dois."
+	replyAjuda     = "Calma, já avisei seu filho. Se for algo grave, ligue para o SAMU, um nove dois."
 )
 
 // HelpLogEntry é uma linha de ~/.eva/help_log.json.
@@ -111,6 +122,15 @@ type helpManager struct {
 	ajudaWait  time.Duration // 0 = config/padrão
 	callWait   time.Duration
 	dedupeWait time.Duration
+
+	// locate devolve a posição do celular (GPS, rede ou último local).
+	locate func() (*phoneLocation, error)
+}
+
+// tgLocator é implementado por quem envia o pin nativo de localização
+// (telegram.Bot).
+type tgLocator interface {
+	SendLocation(chatID int64, lat, lon, accuracy float64) error
 }
 
 var theHelp = newHelpManager()
@@ -135,6 +155,7 @@ func newHelpManager() *helpManager {
 		transcribe:  transcribeOgg,
 		statePath:   filepath.Join(home, ".eva", "matrix_state.json"),
 	}
+	m.locate = func() (*phoneLocation, error) { return getPhoneLocation(execLocationRunner, m.now) }
 	return m
 }
 
@@ -365,7 +386,10 @@ func (m *helpManager) HandleUtterance(ctx context.Context, text string) (reply s
 			return "Não consegui avisar seu filho. Ligue para ele ou para o um nove dois.", true
 		}
 		m.submit(res.Level, text, pcm, rate)
-		return "Já avisei seu filho.", true
+		if res.Level == help.LevelEmergency {
+			return replyEmergency, true
+		}
+		return replyAjuda, true
 	}
 }
 
@@ -397,10 +421,19 @@ func (m *helpManager) submit(level help.Level, transcript string, pcm []int16, r
 
 	m.mu.Lock()
 	dup := false
+	// Cooldown por nível: alerta (ajuda/emergência) do mesmo nível em menos
+	// de 60 s não é reenviado, mesmo que o STT tenha escrito a fala diferente.
+	alertKey := "alerta|" + string(level)
+	cool := level != help.LevelRecado && len(noDedupe) == 0
 	if t, ok := m.recent[key]; ok && now.Sub(t) < m.dedupe(cfg) && len(noDedupe) == 0 {
+		dup = true
+	} else if t, ok := m.recent[alertKey]; cool && ok && now.Sub(t) < alertCooldown {
 		dup = true
 	} else {
 		m.recent[key] = now
+		if cool {
+			m.recent[alertKey] = now
+		}
 	}
 	for k, t := range m.recent {
 		if now.Sub(t) > 10*time.Minute {
@@ -417,7 +450,7 @@ func (m *helpManager) submit(level help.Level, transcript string, pcm []int16, r
 	}
 	if dup {
 		e.Status = "duplicado"
-		e.Events = []string{"mesmo pedido em menos de " + m.dedupe(cfg).String() + ": não reenviado"}
+		e.Events = []string{"mesmo pedido em menos de " + m.dedupe(cfg).String() + " (ou alerta igual em menos de " + alertCooldown.String() + "): não reenviado"}
 		m.updateLog(func(es []HelpLogEntry) []HelpLogEntry { return append(es, e) })
 		return id
 	}
@@ -498,6 +531,12 @@ func (m *helpManager) deliver(e HelpLogEntry, level help.Level, pcm []int16, rat
 	tgOK := m.sendTelegram(cfg, e, text, pcm, rate)
 	matrixOK := m.sendMatrix(cfg, cl, e, level, text, pcm, rate)
 	delivered := tgOK || matrixOK
+
+	// 1b. Alerta de ajuda/emergência leva a localização. O texto já saiu;
+	// o GPS pode demorar, então vai em seguida e sem travar a ligação.
+	if tgOK && level != help.LevelRecado {
+		go m.sendLocation(cfg, e)
+	}
 
 	// 2. Sem internet: SMS; AJUDA e EMERGÊNCIA também ligam. O RECADO nunca toca.
 	if !delivered {
@@ -1077,4 +1116,43 @@ func (m *helpManager) handleTest(w http.ResponseWriter, r *http.Request) {
 // helpVoiceHook é chamado por handleVoiceUtterance.
 func helpVoiceHook(ctx context.Context, text string) (string, bool) {
 	return theHelp.HandleUtterance(ctx, text)
+}
+
+// sendLocation manda ao filho o mapa (texto) e o pin nativo do Telegram com a
+// posição do celular. Se não achar a posição, avisa que não achou.
+func (m *helpManager) sendLocation(cfg help.Config, e HelpLogEntry) {
+	sd, chat := m.telegram(cfg)
+	if sd == nil || m.locate == nil {
+		return
+	}
+	type res struct {
+		l   *phoneLocation
+		err error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		l, err := m.locate()
+		ch <- res{l, err}
+	}()
+	var r res
+	select {
+	case r = <-ch:
+	case <-time.After(locationWait):
+		r.err = fmt.Errorf("timeout")
+	}
+	if r.err != nil || r.l == nil {
+		m.event(e.ID, "", "localização indisponível: "+fmt.Sprint(r.err))
+		sd.SendMessage(chat, "EVA: não consegui a localização GPS do celular dela agora ("+fmt.Sprint(r.err)+"). Ligue para ela.")
+		return
+	}
+	if err := sd.SendMessage(chat, "EVA: localização dela neste alerta\n"+formatLocation(r.l)); err != nil {
+		m.event(e.ID, "", "Telegram: localização (texto) falhou: "+botTokenRe.ReplaceAllString(err.Error(), "bot<token>"))
+	} else {
+		m.event(e.ID, "", "Telegram: localização enviada ("+r.l.Source+")")
+	}
+	if pin, ok := sd.(tgLocator); ok {
+		if err := pin.SendLocation(chat, r.l.Latitude, r.l.Longitude, r.l.Accuracy); err != nil {
+			m.event(e.ID, "", "Telegram: pin de localização falhou: "+botTokenRe.ReplaceAllString(err.Error(), "bot<token>"))
+		}
+	}
 }
