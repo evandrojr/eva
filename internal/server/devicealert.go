@@ -18,17 +18,22 @@ import (
 )
 
 type deviceAlertConfig struct {
-	Enabled         *bool   `json:"enabled,omitempty"`          // padrão: ligado
-	LowPct          int     `json:"low_pct,omitempty"`          // 15
-	CriticalPct     int     `json:"critical_pct,omitempty"`     // 5
-	RearmPct        int     `json:"rearm_pct,omitempty"`        // 20: acima disso (ou carregando) o alerta rearma
-	IdleHours       float64 `json:"idle_hours,omitempty"`       // 4
-	DayStartHour    int     `json:"day_start_hour,omitempty"`   // 8
-	DayEndHour      int     `json:"day_end_hour,omitempty"`     // 21
-	MotionThreshold float64 `json:"motion_threshold,omitempty"` // 0.8 m/s²
-	CheckSec        int     `json:"check_sec,omitempty"`        // 60
-	CooldownMin     int     `json:"cooldown_min,omitempty"`     // 60: intervalo mínimo entre dois avisos do mesmo tipo
-	ChatID          int64   `json:"telegram_chat_id,omitempty"` // padrão: primeiro de allowed_users
+	Enabled          *bool   `json:"enabled,omitempty"`            // padrão: ligado
+	LowPct           int     `json:"low_pct,omitempty"`            // 15
+	CriticalPct      int     `json:"critical_pct,omitempty"`       // 5
+	RearmPct         int     `json:"rearm_pct,omitempty"`          // 20: acima disso (ou carregando) o alerta rearma
+	IdleHours        float64 `json:"idle_hours,omitempty"`         // 4
+	DayStartHour     int     `json:"day_start_hour,omitempty"`     // 8
+	DayEndHour       int     `json:"day_end_hour,omitempty"`       // 21
+	MotionThreshold  float64 `json:"motion_threshold,omitempty"`   // 0.8 m/s²
+	CheckSec         int     `json:"check_sec,omitempty"`          // 60
+	CooldownMin      int     `json:"cooldown_min,omitempty"`       // 60: intervalo mínimo entre dois avisos do mesmo tipo
+	SpeakStartHour   int     `json:"speak_start_hour,omitempty"`   // 7: a Eva só fala nesta janela
+	SpeakEndHour     int     `json:"speak_end_hour,omitempty"`     // 21
+	SpeakCooldownMin int     `json:"speak_cooldown_min,omitempty"` // 30
+	SpeakText        string  `json:"speak_text,omitempty"`
+	SpeakOff         bool    `json:"speak_off,omitempty"`        // true: só Telegram
+	ChatID           int64   `json:"telegram_chat_id,omitempty"` // padrão: primeiro de allowed_users
 }
 
 func (c deviceAlertConfig) withDefaults() deviceAlertConfig {
@@ -58,6 +63,15 @@ func (c deviceAlertConfig) withDefaults() deviceAlertConfig {
 	}
 	if c.CooldownMin <= 0 {
 		c.CooldownMin = 60
+	}
+	if c.SpeakStartHour <= 0 || c.SpeakEndHour <= 0 || c.SpeakEndHour > 24 || c.SpeakStartHour >= c.SpeakEndHour {
+		c.SpeakStartHour, c.SpeakEndHour = 7, 21
+	}
+	if c.SpeakCooldownMin <= 0 {
+		c.SpeakCooldownMin = 30
+	}
+	if c.SpeakText == "" {
+		c.SpeakText = "Dona Zete, a bateria do celular está acabando. Por favor, coloque o celular para carregar."
 	}
 	return c
 }
@@ -145,11 +159,13 @@ func accelDist(a, b [3]float64) float64 {
 
 // deviceMonitor guarda o estado entre as checagens. Tudo que toca o mundo é injetável.
 type deviceMonitor struct {
-	cfg     func() deviceAlertConfig
-	now     func() time.Time
-	battery func() (batteryInfo, bool)
-	accel   func() ([][3]float64, error)
-	send    func(text string) error
+	cfg       func() deviceAlertConfig
+	now       func() time.Time
+	battery   func() (batteryInfo, bool)
+	accel     func() ([][3]float64, error)
+	send      func(text string) error
+	speak     func(text string)
+	lastSpoke time.Time
 
 	lastAccel  [3]float64
 	haveAccel  bool
@@ -196,8 +212,10 @@ func (m *deviceMonitor) checkBattery(cfg deviceAlertConfig, now time.Time) {
 	cool := time.Duration(cfg.CooldownMin) * time.Minute
 	if b.Charging || b.Pct >= cfg.RearmPct {
 		m.lowSent, m.critSent = false, false
+		m.lastSpoke = time.Time{}
 		return
 	}
+	m.speakLow(cfg, b, now)
 	if b.Pct < cfg.CriticalPct && !m.critSent && now.Sub(m.critAt) >= cool {
 		if m.deliver(fmt.Sprintf("🪫 EVA: bateria CRÍTICA no celular da dona Zete: %d%% e sem carregar. Precisa ligar na tomada agora.", b.Pct)) {
 			m.critSent, m.lowSent, m.critAt = true, true, now
@@ -209,6 +227,22 @@ func (m *deviceMonitor) checkBattery(cfg deviceAlertConfig, now time.Time) {
 			m.lowSent, m.lowAt = true, now
 		}
 	}
+}
+
+// speakLow pede em voz alta para carregar: só na janela, repetindo pelo cooldown.
+func (m *deviceMonitor) speakLow(cfg deviceAlertConfig, b batteryInfo, now time.Time) {
+	if cfg.SpeakOff || m.speak == nil || b.Pct >= cfg.LowPct {
+		return
+	}
+	if h := now.Hour(); h < cfg.SpeakStartHour || h >= cfg.SpeakEndHour {
+		return
+	}
+	if !m.lastSpoke.IsZero() && now.Sub(m.lastSpoke) < time.Duration(cfg.SpeakCooldownMin)*time.Minute {
+		return
+	}
+	m.lastSpoke = now
+	log.Printf("[DEVICE] falando pedido para carregar (%d%%)", b.Pct)
+	m.speak(cfg.SpeakText)
 }
 
 func (m *deviceMonitor) inDay(cfg deviceAlertConfig, t time.Time) bool {
@@ -271,7 +305,8 @@ func newDeviceMonitor() *deviceMonitor {
 			}
 			return readAccel(run)
 		},
-		send: sendDeviceAlertTelegram,
+		send:  sendDeviceAlertTelegram,
+		speak: func(text string) { speakVoice(text, loadVoiceSettings()) },
 	}
 }
 
