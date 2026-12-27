@@ -152,6 +152,55 @@ As configurações também podem ser ajustadas pela aba **Configurações** na W
 
 ---
 
+## Gateway da Eva (OpenAI-compatível)
+
+O EVA sobe junto com o servidor web um **gateway interno OpenAI-compatible** em
+`127.0.0.1:2213` (configurável). Ele fica entre o EVA (e qualquer cliente
+OpenAI) e os proxies locais:
+
+```
+EVA Web/Telegram/Voz/Agendador ──► gateway da Eva :2213 ──► OpenGate :2211 (modelos principais)
+                                                         └──► HermesGate :2212 (auto-free / :free / fallback)
+```
+
+- Rotas: `GET /v1/models` (lista agregada dos dois proxies + `auto-free`),
+  `POST /v1/chat/completions` (JSON ou SSE), `GET /healthz`.
+- Roteamento por modelo:
+  - `auto-free`, ids terminados em `:free`, ou prefixo `hermesgate/` / `hermes/`
+    → HermesGate (o prefixo é removido).
+  - `opengate/...` e demais modelos (inclusive vazio) → OpenGate, que decide o
+    modelo padrão/prefixo.
+- Se um upstream falhar (`429`/`5xx`/rede) e `eva_gateway_fallback` estiver
+  ligado (padrão), o gateway tenta o outro: OpenGate cai para `auto-free` no
+  HermesGate; HermesGate cai para o modelo padrão do OpenGate.
+- O EVA usa esse gateway automaticamente (`eva_gateway_client`, padrão `true`)
+  sem precisar reescrever o `config.json`: o campo `gateway` existente continua
+  sendo o upstream do OpenGate (ex.: `http://127.0.0.1:2211/v1/chat/completions`)
+  e `llm_api_key` é encaminhada como Bearer. `gateway_mode: "direct"` e um
+  `alexa_gateway` explícito continuam sendo respeitados.
+- Diagnóstico: `GET /gateway/status` na Web UI (porta 11313/11333) mostra o
+  gateway ativo e a saúde de OpenGate/HermesGate.
+
+Chaves opcionais em `~/.eva/config.json` (também aceitam variáveis de ambiente):
+
+| Chave | Padrão | Uso |
+|-------|--------|-----|
+| `eva_gateway_enabled` | `true` | liga/desliga o gateway interno |
+| `eva_gateway_listen` | `127.0.0.1:2213` | endereço de escuta do gateway |
+| `eva_gateway_client` | `true` | faz os canais do EVA usarem o gateway |
+| `eva_gateway_fallback` | `true` | failover entre OpenGate e HermesGate |
+| `eva_gateway_token` | vazio | Bearer exigido dos clientes do gateway (`EVA_GATEWAY_TOKEN`) |
+| `eva_gateway_opengate_url` | campo `gateway` salvo, ou `127.0.0.1:2211/v1` | upstream OpenGate (`EVA_GATEWAY_OPENGATE_URL`) |
+| `eva_gateway_opengate_token` | `$OPENGATE_TOKEN` ou `llm_api_key` | Bearer do OpenGate |
+| `eva_gateway_hermesgate_url` | `http://127.0.0.1:2212/v1` | upstream HermesGate (`EVA_GATEWAY_HERMESGATE_URL`) |
+| `eva_gateway_hermesgate_token` | `$HERMESGATE_TOKEN` | Bearer do HermesGate |
+| `eva_gateway_hermes_model` | `auto-free` | modelo usado no fallback para o HermesGate (`EVA_GATEWAY_HERMES_MODEL`) |
+
+Se a porta não estiver disponível, o EVA registra o erro no log e continua
+usando diretamente o `gateway` do `config.json`.
+
+---
+
 ## Áreas de Trabalho (Workspaces)
 
 Cada workspace tem:

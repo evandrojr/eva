@@ -138,6 +138,8 @@ func Run(args []string, webFS embed.FS) error {
 		return InstallService(cfg.Port, cfg.HTTPS, cfg.HTTPSPort)
 	}
 
+	startEvaGateway()
+
 	// Load local config
 	home, _ := os.UserHomeDir()
 	cfgPath := filepath.Join(home, ".eva", "config.json")
@@ -162,8 +164,8 @@ func Run(args []string, webFS embed.FS) error {
 					cfg.TerminalEnabled = v
 				}
 			}
-			if v, ok := tmp["gateway"].(string); ok && cfg.Gateway == "" {
-				cfg.Gateway = v
+			if cfg.Gateway == "" {
+				cfg.Gateway = resolveGatewayURL(tmp, "gateway")
 			}
 			if v, ok := tmp["model"].(string); ok && cfg.Model == "" {
 				cfg.Model = v
@@ -439,6 +441,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		terminalEnabled = true
 	}
 	go watchConfig(cfgPath)
+	startEvaGateway()
 
 	logFile, err := os.OpenFile("/tmp/eva.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err == nil {
@@ -945,6 +948,7 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 	registerWorkspaceHandlers()
 	registerTelegramHandlers()
 	registerAlexaHandlers()
+	registerGatewayHandlers()
 	go startTelegramBotWithRetry()
 	registerSchedulerHandlers()
 	registerVoiceHandlers()
@@ -1157,6 +1161,8 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		gatewayMode, _ := savedCfg["gateway_mode"].(string)
 		if gatewayMode == "direct" {
 			gateway = deriveGatewayURL(model)
+		} else {
+			gateway = effectiveGatewayURL(savedCfg, gateway, "gateway")
 		}
 
 		firecrawl := getVal("firecrawl")
@@ -1435,6 +1441,8 @@ func runWebWithConfig(port string, lan bool, enableTerminal bool, webFS embed.FS
 		if gatewayMode == "direct" {
 			modelName, _ := cfg["model"].(string)
 			gateway = deriveGatewayURL(modelName)
+		} else {
+			gateway = effectiveGatewayURL(cfg, gateway, "gateway")
 		}
 		client := &http.Client{Timeout: 5 * time.Second}
 		resp, err := client.Get(strings.TrimSuffix(gateway, "/chat/completions"))
@@ -1737,7 +1745,13 @@ func registerCompactHandler() {
 				if v, ok := cfg["insecure_skip_verify"].(bool); ok {
 					insecureSkipVerify = v
 				}
+				if mode, _ := cfg["gateway_mode"].(string); mode != "direct" {
+					gatewayURL = effectiveGatewayURL(cfg, gateway, "gateway")
+				}
 			}
+		}
+		if gatewayURL == "" {
+			gatewayURL = agent.GatewayURL
 		}
 
 		summaryPrompt := []map[string]any{
@@ -1909,7 +1923,7 @@ func telegramAgentFn() func(chatID int64, sessionID string, text string, goalMod
 		json.Unmarshal(cfgData, &savedCfg)
 	}
 
-	gateway, _ := savedCfg["gateway"].(string)
+	gateway := resolveGatewayURL(savedCfg, "gateway")
 	model, _ := savedCfg["model"].(string)
 	apiKey, _ := savedCfg["llm_api_key"].(string)
 	firecrawl, _ := savedCfg["firecrawl"].(string)
