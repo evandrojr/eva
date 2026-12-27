@@ -1,0 +1,237 @@
+# 01 — Visão do produto, personas e rotina da Dona Zete
+
+## 1. Objetivos do produto
+
+### 1.1 Objetivo geral
+
+Entregar uma **Eva** que caiba no bolso da Dona Zete e na rotina da família:
+um aplicativo para Android e iOS que fala, escuta, lembra, localiza, avisa e
+pede socorro, com a mesma persona e as mesmas regras do EVA atual.
+
+### 1.2 Objetivos específicos
+
+1. **Cuidado diário confiável:** lembretes de remédio nos horários da rotina,
+   falados e notificados, mesmo sem internet, sem exigir confirmação.
+2. **Tranquilidade para a família:** pedido de ajuda/emergência chega ao
+   Telegram com contexto (o que ela disse, hora, bateria, aparelho,
+   localização e áudio quando houver), com ligações em sequência para os
+   contatos de confiança.
+3. **Acesso simples para ela:** voz primeiro, botões grandes, português do
+   Brasil claro, fala lenta e volume garantido quando possível.
+4. **Um só cérebro:** conversas de voz/texto usam o mesmo gateway/agente do
+   EVA atual, com persona, memória e regras de saúde iguais às da Alexa/Web.
+5. **Operação familiar:** familiares configuram contatos, horários e canais no
+   modo Cuidador, consultam histórico e recebem resumo diário às 21h30.
+6. **Privacidade por padrão:** dados sensíveis ficam no aparelho/servidor da
+   família; integrações externas são opcionais, explícitas e auditáveis.
+
+### 1.3 Métricas de sucesso propostas
+
+| Métrica | Meta |
+|---|---|
+| Lembrete de remédio disparado no horário (com aparelho ligado) | ≥ 99% em 30 dias de teste, tolerância de ±60 s no Android e “na janela do sistema” no iOS |
+| Alerta de emergência enviado ao Telegram após gatilho (com internet) | ≤ 15 s no Android; ≤ 20 s no iOS quando o app está ativo; registrar limitação quando suspenso |
+| Falsa emergência por ruído/eco do próprio TTS | 0 em bateria de testes de voz; cooldown de 60 s e deduplicação ativos |
+| Pedido de ajuda com localização anexada | ≥ 95% quando GPS/rede disponíveis em até 90 s |
+| Satisfação da cuidadora/família no piloto | ≥ 4 de 5 em usabilidade e confiança |
+| Incidentes de vazamento de token/dado sensível em log | 0 |
+
+## 2. Personas
+
+### 2.1 Dona Zete — usuária principal
+
+- **Nome:** Maria José (“Dona Zete” ou “Zete”; não usar artigo antes de nomes
+  de pessoas: “Júnior ligou”, não “o Júnior ligou”).
+- **Idade/contexto:** 87 anos, mora em Salvador (fala baiana), pós-AVC, ouve
+  menos do lado esquerdo.
+- **Letramento digital:** baixo; não vê texto como canal principal; prefere
+  ouvir e tocar em botões grandes. Pode esquecer o celular longe ou descarregado.
+- **Necessidades:** ser lembrada dos remédios sem ser cobrada; conseguir pedir
+  ajuda/recado falando; ouvir a resposta do filho; saber que a família foi
+  avisada; não precisar navegar em menus.
+- **Dores:** letras pequenas, termos técnicos, confirmações repetitivas,
+  respostas longas, volume baixo, medo de “mexer e estragar”.
+- **Rotina de saúde (fonte atual: `scripts/lembretes-mae.sh`):**
+  - 06:00 — Meclin (1 comprimido) e colírio Hyabak (1 gota em cada olho).
+  - 08:00 — Prednisona (3 comprimidos depois do café), Labirin e Nebilet.
+    Prednisona e Labirin somente por **5 dias** a partir da data de início
+    configurada (script atual usa `2026-12-21`); antes/depois da janela, falar
+    apenas o Nebilet.
+  - 12:00 — depois do almoço: AAS Protect e Plavix.
+  - 14:00 — Meclin (1 comprimido) e Hyabak (1 gota em cada olho).
+  - 20:00 — Labirin (somente nos 5 dias) e Crestor; antes/depois da janela,
+    falar apenas o Crestor.
+  - 21:00 — Donaren e 22:00 — Meclin/Hyabak existem na planilha original, mas
+    **não são lembretes** no EVA atual: nenhum lembrete de remédio dispara a
+    partir das 21:00. A rotina deve manter essa regra.
+- **Sinais de alerta de saúde:** tontura forte, fala enrolada, fraqueza de um
+  lado, dor no peito, queda, sangramento. O EVA nunca muda, soma ou suspende
+  dose; orienta falar com Júnior e, se grave, ligar 192.
+
+### 2.2 Júnior / Evandro — filho e operador principal
+
+- Recebe alertas no Telegram, configura o EVA, aprova dispositivos, escolhe
+  gateway/modelo, responde recados (texto ou áudio; o EVA lê em voz alta).
+- Quer saber logo **o que aconteceu**, **onde ela está** e **se ela atendeu**.
+- Precisa conseguir testar o fluxo sem acionar emergência real.
+
+### 2.3 Familiares de confiança (Evandro, Ana Paula, Amanda)
+
+- **Evandro** é o contato principal e primeiro da fila de ligações.
+- **Ana Paula** e **Amanda** são contatos seguintes, ligados em sequência se
+  ninguém atender.
+- Podem receber resumo diário das 21h30 e alertas, conforme configuração.
+- Números reais nunca ficam no repositório; são cadastrados no modo Cuidador
+  com opção `pending: true` (número a confirmar; não liga).
+
+### 2.4 Cuidador(a) técnico(a) — Evandro ou pessoa autorizada
+
+- Configura dispositivo, permissões, contatos, remédios, gateway, Telegram e
+  Alexa; consulta logs; exporta/apaga dados.
+- Acessa o **Modo Cuidador** protegido por PIN/biometria.
+- Não é o usuário principal da tela inicial; a interface padrão é a da Dona Zete.
+
+### 2.5 Persona secundária — aparelho da família (opcional)
+
+- Um celular Android/iOS de familiar pode rodar o app em modo Cuidador para
+  receber notificações, responder recados e acompanhar status, sem executar
+  os alertas de dispositivo da Dona Zete.
+
+## 3. Jornada e cenários principais
+
+### 3.1 Cenário A — Bom dia, remédio das 6h
+
+1. Às 06:00 o app dispara o lembrete local (mesmo sem internet).
+2. Mostra notificação de alta prioridade e fala:
+   “Zete, bom dia! São 6 horas. Agora é o Meclin, 1 comprimido, e o colírio
+   Hyabak, 1 gota em cada olho.”
+3. Toca som/vibração; registra `enviado` com data/hora. **Não pergunta se ela
+   tomou**, não repete e não exige toque.
+4. Se o aparelho estava desligado no horário, aplica política de atraso: no
+   máximo um disparo ao religar dentro da janela definida (ver FR-03), sem
+   despejar lembretes antigos.
+
+### 3.2 Cenário B — Ela fala “Oi Eva, socorro”
+
+1. O wake word “Oi Eva” abre o ouvido; o STT transcreve (ex.: “Só Corvo!” por
+   erro fonético).
+2. O classificador determinístico (sem LLM) reconhece **EMERGÊNCIA**.
+3. O app responde em voz calma:
+   “Calma, dona Zete, estou aqui com a senhora. Já avisei seu filho agora
+   mesmo. Se for algo grave, ligue para o SAMU, um nove dois.”
+4. Em paralelo e sem esperar o GPS: envia ao Eva Core → Telegram o texto
+   (nível, transcrição, hora, bateria, aparelho) e o áudio dela; em seguida
+   busca localização (GPS → rede → último local, até 90 s) e envia texto + pin.
+5. Se o Telegram/Matrix falhar, usa SMS e ligações pelo aparelho.
+6. Liga em sequência para Evandro, Ana Paula e Amanda até alguém atender ou o
+   Júnior responder no Telegram; cada passo é registrado e avisado.
+7. Se o Júnior responder no Telegram, o app lê em voz alta: “Recado do Júnior:
+   …” e interrompe as ligações.
+8. Cooldown de 60 s por nível e deduplicação de 120 s evitam alerta repetido.
+
+### 3.3 Cenário C — Remoto: filho manda `/loc`
+
+1. O Júnior envia `/loc` (ou `/localizacao`) no Telegram do EVA.
+2. O Eva Core pede a localização ao aparelho da Dona Zete (via push/comando
+   pendente) ou usa a última localização conhecida, respeitando consentimento.
+3. O app tenta GPS (30 s) → rede (15 s) → último local (10 s), e devolve
+   latitude, longitude, precisão, fonte, horário, link do Google Maps e pin
+   nativo no Telegram.
+4. Se o aparelho estiver offline ou sem permissão, responde com o último
+   local conhecido e o horário, nunca inventa posição.
+
+### 3.4 Cenário D — Recado para o Júnior
+
+1. “Oi Eva, fala com meu filho que eu já almocei.”
+2. O app repete: “Vou mandar para o seu filho: que eu já almocei. Posso mandar?”
+3. Aguarda até 10 s com ouvido aberto (e aceita “Oi Eva, sim”); só envia com
+   “sim”, “pode mandar”, etc.; “não”/“deixa” cancela.
+4. Envia apenas pelo Telegram/Matrix, sem ligação e sem SMS em caso de sucesso.
+
+### 3.5 Cenário E — Bateria acabando
+
+1. Bateria < 15% sem carregar: envia alerta ao Telegram uma vez por queda.
+2. Bateria < 5%: alerta crítico.
+3. Entre 7h e 21h, o app também fala: “Dona Zete, a bateria do celular está
+   acabando. Por favor, coloque o celular para carregar.” (cooldown 30 min).
+4. Ao carregar ou atingir ≥ 20%, o alerta rearma (histerese).
+5. Bateria/estado devem funcionar sem pedir confirmação à Dona Zete.
+
+### 3.6 Cenário F — Celular parado por muitas horas
+
+1. Sem movimento nem interação por 4 h entre 8h e 21h, o app envia ao Telegram
+   um aviso de celular parado (uma vez por episódio, cooldown 60 min).
+2. A noite não conta; dia novo zera o contador.
+3. **Não existe detecção de queda** por acelerômetro neste produto.
+
+### 3.7 Cenário G — Resumo diário das 21h30
+
+1. Às 21:30 o Eva Core (ou o app, se offline) monta o resumo do dia e envia
+   ao(s) destinatário(s) configurado(s), com registro no app.
+2. Conteúdo mínimo: lembretes de remédio enviados (sem afirmar que tomou),
+   pedidos de ajuda/emergência e status, alertas de bateria/celular parado,
+   última localização compartilhada (se houver), mensagens/recados relevantes
+   e próximos lembretes do dia seguinte.
+3. O resumo é um recurso separado do lembrete de remédio; pode ser enviado
+   depois das 21h por decisão explícita (ver QA-05).
+
+### 3.8 Cenário H — Conversa livre com o agente
+
+1. “Oi Eva, que horas são?” → STT → classificador não reconhece ajuda/recado
+   → envia ao Eva Core → gateway (gateway configurado → OpenGate → HermesGate,
+   conforme política) → resposta sanitizada e falada por inteiro.
+2. Se o gateway falhar: responde com calma que não conseguiu processar e tenta
+   fallback; não deixa o ouvido surdo por 100 s (agente em segundo plano, uma
+   pergunta por vez; socorro é tratado na hora).
+3. O histórico fica associado à sessão `voz`/dispositivo e aparece no modo
+   Cuidador.
+
+## 4. Persona de voz e regras de conteúdo
+
+- Tratar por **Dona Zete** ou **Zete**; linguagem simples, calorosa, baiana,
+  sem termos técnicos.
+- **Nunca** usar artigo antes de nome de pessoa: “Júnior ligou”, “Evandro
+  atendeu”, “Ana Paula respondeu”.
+- Falar devagar (referência atual: Piper `voice_piper_speed = 0.85`; Alexa
+  SSML `rate=85%`, `volume=x-loud`), em frases curtas, uma ideia por vez.
+- Sem markdown, listas, emojis, links, código ou símbolos; escrever números,
+  horários e “192” como se fala (“um nove dois”).
+- Resposta falada é a resposta **inteira** do agente, sanitizada para fala,
+  sem cortar em 3 frases nem mandar “veja na Web UI”; limite técnico de
+  segurança para canais de voz com orçamento curto (ex.: Alexa ~600 caracteres).
+- Saúde: nunca mudar, somar ou suspender dose; em dúvida, orientar falar com
+  Júnior e, se grave, ligar 192.
+- Emergência: resposta calma fixa, sem pedir confirmação:
+  - Emergência: “Calma, dona Zete, estou aqui com a senhora. Já avisei seu
+    filho agora mesmo. Se for algo grave, ligue para o SAMU, um nove dois.”
+  - Ajuda: “Calma, já avisei seu filho. Se for algo grave, ligue para o SAMU,
+    um nove dois.”
+
+## 5. Escopo funcional herdado (checklist de preservação)
+
+| Funcionalidade existente | Obrigatória na Eva Mobile? | Observação de plataforma |
+|---|---|---|
+| Rotina de remédios da mãe sem “já tomei” | Sim | iOS usa notificação local agendada; Android pode usar alarme exato |
+| Nada de detecção de queda por acelerômetro | Sim (não fazer) | Movimento só para “celular parado” |
+| Lembretes por voz/TTS | Sim | Voz nativa pt-BR; opcional Piper/Supertonic via backend |
+| Alexa | Sim (integrar ao backend existente) | O app não executa a skill; Echo é aparelho separado |
+| Resumo diário 21h30 | Sim (novo) | Pode ser gerado no backend e/ou app |
+| `/loc` e localização GPS | Sim | Permissões e segundo plano variam por SO |
+| Socorro com ligações em sequência Evandro/Ana Paula/Amanda | Sim | Automático garantido no Android; no iOS requer confirmação do sistema |
+| Alerta de bateria baixa e celular parado | Sim | Background limitado no iOS |
+| Telegram (alertas, comandos, respostas lidas em voz) | Sim | Bot e token ficam no Eva Core |
+| Voz/wake word | Sim | Android sempre ativo via serviço; iOS limitado a primeiro plano/Siri/Shortcuts |
+| OpenGate/HermesGate/gateway | Sim | Configurados no Eva Core; app só conversa com o core |
+| Privacidade/segurança/LGPD | Sim | Ver documento 07 |
+
+## 6. Não objetivos (MVP)
+
+- Detecção automática de queda (acelerômetro, giroscópio ou visão).
+- Acionar o SAMU/192 automaticamente (continua explícito: quem liga é a pessoa;
+  o EVA orienta e mostra o número).
+- Substituir a Alexa ou fazer o Echo falar sem comando/lembrete da Amazon.
+- Rodar shell/terminal irrestrito no iPhone ou no Android comum.
+- Publicar a Web UI/terminal do EVA na internet aberta.
+- Diagnóstico ou prescrição médica; o app apenas lembra e registra.
+- Suporte a múltiplos idiomas, tablet/watch/desktop nesta fase.
+- Publicação aberta nas lojas sem revisão de privacidade (ver Fase 7).

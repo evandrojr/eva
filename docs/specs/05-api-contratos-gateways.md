@@ -1,0 +1,595 @@
+# 05 — APIs e contratos (Eva Core, Mobile, gateways, Telegram e Alexa)
+
+## 1. Convenções gerais
+
+- **Base URL:** `https://<eva-core>/api/v1` (via Tailnet/TLS privado ou domínio
+  próprio; nunca expor Web UI/terminal).
+- **Formato:** JSON UTF-8; campos em `snake_case`; datas em ISO 8601 com
+  offset; IDs string; erros padronizados.
+- **Autenticação:** `Authorization: Bearer <device_access_token>` (JWT ou
+  token opaco) + `X-Device-Id: <device_id>`. Tokens de dispositivo têm escopo
+  (`mobile:read`, `mobile:write`, `mobile:help`, `mobile:location`,
+  `mobile:admin`) e podem ser revogados no Core. Comparação em tempo constante.
+- **Idempotência:** `Idempotency-Key` obrigatório em `POST` de efeito externo
+  (incidente, localização de alerta, resumo, sync de lembrete). Reenvio com a
+  mesma chave devolve o mesmo resultado (`200/201`), não duplica.
+- **Limites:** corpo JSON ≤ 64 KB (exceto upload de áudio ≤ 10 MB), rate limit
+  por dispositivo (ex.: 120 req/min; ajuda/emergência 10/min), timeouts de
+  servidor e validação de tamanho antes de processar.
+- **Erros:**
+
+```json
+{
+  "error": {
+    "code": "invalid_request",
+    "message": "schedule não pode ser a partir das 21:00",
+    "request_id": "req_..."
+  }
+}
+```
+
+Códigos HTTP: `400` validação, `401` token ausente/inválido, `403` escopo/
+dispositivo revogado, `404` não encontrado, `409` conflito de versão,
+`422` regra de negócio, `429` limite, `503` dependência indisponível
+(ex.: gateway/Telegram), `500` erro interno (sem detalhes sensíveis).
+
+- **Segredos:** respostas nunca incluem tokens completos, chaves de API,
+  telefones completos de contatos (mascarar no máximo 4 dígitos quando
+  necessário) nem conteúdo de áudio de terceiros.
+
+## 2. API Mobile Eva v1
+
+### 2.1 Saúde e pareamento
+
+| Método | Caminho | Descrição |
+|---|---|---|
+| `GET` | `/api/v1/health` | status público mínimo: `{status:"ok", version, time}` (sem segredos) |
+| `POST` | `/api/v1/auth/pair` | pareia dispositivo com código temporário ou token de pareamento |
+| `POST` | `/api/v1/auth/refresh` | renova access token com refresh token |
+| `POST` | `/api/v1/auth/logout` | revoga o dispositivo/tokens e apaga sessão local |
+| `GET` | `/api/v1/device` | dados do dispositivo, permissões reportadas, versão do app |
+| `PATCH` | `/api/v1/device` | atualiza `name`, `push_token`, `permissions_json`, `app_version` |
+
+**`POST /api/v1/auth/pair`**
+
+```json
+{
+  "pairing_code": "482913",
+  "device": {
+    "name": "A56 da dona Zete",
+    "platform": "android",
+    "model": "SM-A566E",
+    "os_version": "15",
+    "app_version": "1.0.0"
+  }
+}
+```
+
+Resposta `200`:
+
+```json
+{
+  "device_id": "0c7f...",
+  "profile_id": "zete",
+  "access_token": "eva_at_...",
+  "refresh_token": "eva_rt_...",
+  "expires_in": 3600,
+  "core_time": "2026-12-27T11:00:00-03:00",
+  "features": {
+    "wake_word_background": true,
+    "auto_call": true,
+    "auto_sms": true,
+    "background_location": true,
+    "alexa": true,
+    "daily_summary": true
+  }
+}
+```
+
+- O código de pareamento é gerado no Modo Cuidador/Core via `POST /api/v1/admin/pairing-codes`
+  (escopo `mobile:admin`), expira em 10 min, uso único, e pode ser exibido
+  como QR. Em redes domésticas privadas, o dono pode ainda configurar um
+  token estático `EVA_MOBILE_TOKEN` via variável de ambiente do Core
+  (equivalente ao padrão `EVA_ALEXA_TOKEN`).
+- Falha/expiração: `401 invalid_pairing_code`; bloquear após 5 tentativas.
+
+### 2.2 Perfil, consentimento e configuração
+
+| Método | Caminho | Descrição |
+|---|---|---|
+| `GET` | `/api/v1/profile` | perfil da Dona Zete + `persona_version` |
+| `PUT` | `/api/v1/profile` | atualiza campos editáveis (cuidador) |
+| `GET` | `/api/v1/consents` | lista consentimentos e versões |
+| `POST` | `/api/v1/consents` | registra consentimento |
+| `POST` | `/api/v1/consents/{id}/revoke` | revoga consentimento e aplica efeitos |
+| `GET` | `/api/v1/settings/mobile` | flags do app (`voice_enabled`, `wake_word`, `tts_voice`, etc.) |
+| `PUT` | `/api/v1/settings/mobile` | atualiza flags (cuidador) |
+
+### 2.3 Lembretes e medicamentos
+
+| Método | Caminho | Descrição |
+|---|---|---|
+| `GET` | `/api/v1/reminders` | lista `Reminder[]` (aceita `?since=`/`if-none-match`) |
+| `POST` | `/api/v1/reminders` | cria lembrete; valida corte das 21:00 e janela |
+| `PUT` | `/api/v1/reminders/{id}` | atualiza (upsert idempotente para `mae-*`) |
+| `DELETE` | `/api/v1/reminders/{id}` | remove/desativa |
+| `POST` | `/api/v1/reminders/seed-mae` | aplica rotina padrão da mãe (upsert; remove 21h/22h) |
+| `GET` | `/api/v1/reminders/log` | histórico paginado (`?limit=50&before=`) |
+| `POST` | `/api/v1/reminders/{id}/ack` | ack manual opcional (`tomou`), nunca solicitado à usuária |
+| `POST` | `/api/v1/reminders/{id}/delivered` | app informa disparo local (idempotente por `log_id`) |
+| `GET/PUT` | `/api/v1/settings/reminders` | `reminders_enabled` global |
+
+**Validação obrigatória no Core (e no app):**
+- `kind = "reminder"` com `schedule` `daily@HH:MM` ou `weekly@...` cuja hora
+  local ≥ 21 → `422 schedule_after_cutoff` (“lembretes não podem ser a partir
+  das 21:00”).
+- `start_date` inválida → `400`; `days` < 0 → `400`.
+- `GET /api/v1/reminders` devolve `next_run` calculado no fuso local do
+  perfil/aparelho e `version`/`updated_at`.
+
+**Exemplo `POST /api/v1/reminders/{id}/delivered`:**
+
+```json
+{
+  "log_id": "remlog_01J...",
+  "task_id": "mae-08h",
+  "sent_at": "2026-12-25T08:00:03-03:00",
+  "delivered_at": "2026-12-25T08:00:04-03:00",
+  "channel": "notification+tts",
+  "message": "Zete, são 8 horas...",
+  "status": "enviado",
+  "late": false,
+  "device_id": "0c7f..."
+}
+```
+
+### 2.4 Resumo diário
+
+| Método | Caminho | Descrição |
+|---|---|---|
+| `GET` | `/api/v1/daily-summary?date=YYYY-MM-DD` | consulta resumo do dia (ou 404) |
+| `POST` | `/api/v1/daily-summary/generate` | gera/reenvia sob demanda (cuidador; `dry_run` possível) |
+| `GET/PUT` | `/api/v1/settings/daily-summary` | horário (padrão `21:30`), ativo, destinatários, canais |
+| `POST` | `/api/v1/daily-summary/{id}/delivered` | app confirma entrega/atraso quando gerado localmente |
+
+Config padrão:
+
+```json
+{
+  "enabled": true,
+  "time": "21:30",
+  "timezone": "America/Bahia",
+  "channels": ["telegram", "app"],
+  "recipients": ["telegram:<chat_id_mascarado>"],
+  "include_location": true,
+  "speak": false
+}
+```
+
+### 2.5 Ajuda, emergência e recados
+
+| Método | Caminho | Descrição |
+|---|---|---|
+| `POST` | `/api/v1/help/incidents` | registra e dispara incidente (`recado`/`ajuda`/`emergencia`) |
+| `GET` | `/api/v1/help/incidents?limit=&status=` | lista incidentes (cuidador) |
+| `GET` | `/api/v1/help/incidents/{id}` | detalhe com eventos |
+| `POST` | `/api/v1/help/incidents/{id}/events` | eventos do aparelho (ligação iniciada/atendida/não atendeu, SMS, localização, duplicado) |
+| `POST` | `/api/v1/help/incidents/{id}/ack` | resposta/ack do cuidador (cancela escalonamento) |
+| `POST` | `/api/v1/help/incidents/{id}/cancel` | cancela (autenticado) |
+| `POST` | `/api/v1/help/test` | simulação segura (`dry_run` padrão; sem ligar para contatos reais) |
+| `GET` | `/api/v1/help/status` | `telegram_ready`, `phone_set`, `matrix_ready`, `listening`, `ajuda_escalate`, `open_request`, `emergency_192:false`, `contacts_configured` (nomes + pending, sem telefone completo) |
+
+**`POST /api/v1/help/incidents`** (chamado pelo app; o Core dispara
+Telegram/Matrix e responde; o app cuida das ligações/SMS locais):
+
+```json
+{
+  "id": "help-20261225-105741-000-1",
+  "level": "emergencia",
+  "transcript": "Só Corvo!",
+  "origin": "voz",
+  "battery": {"pct": 67, "charging": false},
+  "device_name": "A56 da dona Zete",
+  "audio_base64": null,
+  "audio_mime": "audio/ogg",
+  "location": null,
+  "platform": "android"
+}
+```
+
+Resposta `201`:
+
+```json
+{
+  "id": "help-20261225-105741-000-1",
+  "status": "enviado",
+  "duplicate": false,
+  "alert": {
+    "reply_voice": "Calma, dona Zete, estou aqui com a senhora. Já avisei seu filho agora mesmo. Se for algo grave, ligue para o SAMU, um nove dois.",
+    "escalate_after_sec": 0,
+    "call_contacts": [
+      {"name": "Evandro", "phone": "+55...", "pending": false, "priority": 1},
+      {"name": "Ana Paula", "phone": "+55...", "pending": false, "priority": 2},
+      {"name": "Amanda", "phone": "+55...", "pending": true, "priority": 3}
+    ],
+    "send_sms_fallback": true
+  }
+}
+```
+
+Regras:
+- O servidor aplica cooldown de 60 s por nível e dedupe de texto de 120 s
+  (`dedupe_sec`); se duplicado devolve `200` com `duplicate: true` e o mesmo
+  `alert.reply_voice` para o app falar.
+- Para `recado`: o app só envia depois da confirmação “sim/pode mandar”;
+  `escalate_after_sec = 0`, `call_contacts = []`, nunca SMS/ligação por
+  sucesso.
+- Para `ajuda`: `escalate_after_sec` = `ajuda_escalate_sec` (padrão 300) — o
+  app aguarda resposta do cuidador (evento/ack) antes de iniciar ligações.
+- Para `emergencia`: `escalate_after_sec = 0`, ligar imediatamente em sequência.
+- O Core envia Telegram no formato de texto puro já existente (título, nível,
+  “Ela disse”, hora, bateria, aparelho, instrução de resposta) e áudio se
+  enviado; Matrix opcional; localização chega em evento separado.
+- `contacts` só são devolvidos para dispositivo com escopo `mobile:help`,
+  porque o app precisa discar offline; não retornar em logs/telemetria.
+
+**Eventos do incidente** (`POST .../events`):
+
+```json
+{
+  "event_id": "evt_01J...",
+  "type": "call_result",
+  "contact_name": "Evandro",
+  "phone_masked": "…4766",
+  "result": "no_answer",
+  "duration_sec": 0,
+  "started_at": "2026-12-25T10:57:45-03:00",
+  "platform": "android"
+}
+```
+
+Tipos: `telegram_sent`, `sms_sent`, `call_started`, `call_result`
+(`answered`/`no_answer`/`failed`/`in_progress`), `location_sent`,
+`location_failed`, `escalated`, `cancelled`, `spoken`. O Core atualiza o log,
+avisa o Telegram (“liguei para Evandro … não atendeu. Ligando para o próximo.”)
+e para a sequência se o Júnior responder/cancelar.
+
+### 2.6 Localização
+
+| Método | Caminho | Descrição |
+|---|---|---|
+| `POST` | `/api/v1/location` | envia fix (do botão, `/loc`, alerta ou resumo) |
+| `GET` | `/api/v1/location/latest` | última localização conhecida (`stale`, `captured_at`) |
+| `GET` | `/api/v1/location/history?limit=` | histórico (cuidador) |
+| `POST` | `/api/v1/location/request` | pede ao aparelho uma nova coleta (`trigger=telegram_loc`) |
+| `GET` | `/api/v1/location/requests/{id}` | resultado de um pedido pendente |
+
+Fluxo do `/loc` no Telegram (Core):
+1. Recebe comando de usuário em `allowed_users`.
+2. Se o aparelho estiver conectado a SSE/push, envia `location.request` e
+   aguarda até 55 s (`POST /api/v1/location` de volta).
+3. Senão/expirou, responde com `GET /latest` marcando
+   “pode estar desatualizado” e registra que o aparelho estava offline.
+4. Com fix: responde texto (latitude 6 casas, longitude 6 casas, precisão ±m,
+   fonte, horário `dd/mm/aaaa hh:mm:ss`, link Google Maps) e `sendLocation`
+   nativo. Nunca inventar coordenadas.
+
+**Payload `POST /api/v1/location`:**
+
+```json
+{
+  "id": "loc_01J...",
+  "device_id": "0c7f...",
+  "incident_id": null,
+  "latitude": -12.9714,
+  "longitude": -38.5014,
+  "accuracy_m": 81,
+  "provider": "gps",
+  "source": "gps",
+  "captured_at": "2026-12-25T10:58:03-03:00",
+  "trigger": "botao",
+  "shared_with": ["telegram"]
+}
+```
+
+Validação: latitude ∈ [-90, 90], longitude ∈ [-180, 180], não aceitar
+(0,0) como fix válido, `accuracy_m >= 0`, `source ∈ {gps,network,last}`.
+`last` deve vir com `stale: true` se idade > 10 min (ou sempre marcado como
+último conhecido).
+
+### 2.7 Alertas do aparelho (bateria/parado)
+
+| Método | Caminho | Descrição |
+|---|---|---|
+| `GET` | `/api/v1/device-alerts/config` | configuração efetiva (defaults aplicados) |
+| `PUT` | `/api/v1/device-alerts/config` | atualiza (cuidador) |
+| `POST` | `/api/v1/device-alerts/events` | app reporta alerta gerado localmente (idempotente) |
+| `GET` | `/api/v1/device-alerts/events?limit=` | histórico |
+
+Payload de evento:
+
+```json
+{
+  "id": "dev_01J...",
+  "device_id": "0c7f...",
+  "type": "battery_low",
+  "value": 14,
+  "charging": false,
+  "occurred_at": "2026-12-25T15:10:00-03:00",
+  "notified": true,
+  "spoke": false,
+  "message": "🔋 EVA: bateria baixa no celular da dona Zete: 14% e sem carregar. Vale pedir para ligar na tomada."
+}
+```
+
+O Core envia ao Telegram (chat configurado) e devolve `200 {ok:true}`. Se o
+app estiver offline, guarda na fila; ao reconectar, envia com o `occurred_at`
+original e o Core deduplica por `id`/janela (não alarma duas vezes pelo mesmo
+episódio).
+
+### 2.8 Conversa e voz
+
+| Método | Caminho | Descrição |
+|---|---|---|
+| `POST` | `/api/v1/chat` | envia texto/transcrição; resposta síncrona curta ou `pending` |
+| `GET` | `/api/v1/chat/result?session_id=&wait_ms=` | busca resposta pendente (modelo Alexa) |
+| `POST` | `/api/v1/chat/stream` | opcional: SSE de resposta incremental |
+| `GET` | `/api/v1/conversations` | lista conversas/sessões (cuidador) |
+| `GET` | `/api/v1/conversations/{id}/messages` | mensagens paginadas |
+| `POST` | `/api/v1/voice/stop` | sinaliza parada de TTS (também controle local) |
+
+**`POST /api/v1/chat`:**
+
+```json
+{
+  "session_id": "app:0c7f...",
+  "channel": "voice",
+  "text": "que horas são",
+  "wait_ms": 6000
+}
+```
+
+Resposta:
+
+```json
+{
+  "session_id": "app:0c7f...",
+  "reply": "Agora são três horas da tarde.",
+  "pending": false,
+  "route": "opengate",
+  "model": "deepseek/deepseek-flash",
+  "voice_text": "Agora são três horas da tarde."
+}
+```
+
+Regras:
+- `reply` já sanitizado para fala quando `channel = voice` (sem markdown,
+  links, emojis; máx. 600 caracteres para canais de orçamento curto como
+  Alexa; para o app, resposta completa sanitizada).
+- Trabalho por sessão: se já houver job ativo dentro de 2 min, devolve
+  `pending: true` sem cancelar o socorro; ajuda/emergência nunca passa por
+  aqui.
+- `route`/`model` auxiliam diagnóstico, sem expor chave.
+- `wait_ms` padrão 6000, máximo 7000 para voz/Alexa; o app pode usar
+  `wait_ms` maior (ex.: 20000) ou SSE se preferir.
+
+### 2.9 Eventos em tempo real
+
+| Método | Caminho | Descrição |
+|---|---|---|
+| `GET` | `/api/v1/events` | SSE de eventos do Core para o dispositivo (`text/event-stream`) |
+| `GET` | `/api/v1/events/poll?since=<cursor>` | fallback polling para redes que bloqueiam SSE |
+
+Eventos mínimos:
+- `caregiver_reply` `{incident_id, text, from_name}` → app fala “Recado do
+  Júnior: …” e cancela ligações;
+- `location_request` `{request_id, incident_id?}` → app coleta e envia;
+- `config_changed` `{kind:"reminders"|"contacts"|"device_alert"|...}` → app
+  ressincroniza;
+- `reminder_test` `{task_id}` → app simula aviso (dry-run, sem tocar contatos);
+- `incident_cancelled` `{incident_id}`;
+- `daily_summary_ready` `{summary_date}`;
+- `ping` heartbeat a cada 25 s.
+
+Autenticação por Bearer no header (ou `?token=` apenas para SSE se o cliente
+não permitir header; token de curta duração/uso único melhor). Reconexão com
+`Last-Event-ID`.
+
+### 2.10 Telegram, Alexa e administração
+
+| Método | Caminho | Descrição |
+|---|---|---|
+| `GET` | `/api/v1/channels/telegram/status` | `{running, bot_username, allowed_users_count, error}`; token mascarado |
+| `PUT` | `/api/v1/channels/telegram/config` | salva token/allowed_users (escopo `mobile:admin`; token em write-only) |
+| `POST` | `/api/v1/channels/telegram/test` | chama `getMe`, devolve username |
+| `POST` | `/api/v1/channels/telegram/start` / `/stop` | controla polling no Core |
+| `GET` | `/api/v1/channels/alexa/status` | `{configured, token_masked, memory_configured, last_test_ok}` |
+| `POST` | `/api/v1/channels/alexa/test` | testa endpoint interno/Alexa com texto de teste |
+| `GET` | `/api/v1/gateways` | lista rotas configuradas (sem tokens) + saúde |
+| `PUT` | `/api/v1/gateways/{id}` | atualiza rota/modelo/prioridade (`mobile:admin`) |
+| `POST` | `/api/v1/gateways/test` | testa conexão (`GET /v1/models`, `/healthz` ou modelo) |
+| `GET` | `/api/v1/logs/technical?limit=` | logs técnicos sem PII/token (cuidador) |
+| `GET` | `/api/v1/audit?limit=` | auditoria de ações administrativas |
+| `POST` | `/api/v1/privacy/export` | gera export JSON e devolve link assinado temporário |
+| `POST` | `/api/v1/privacy/delete` | solicita exclusão (confirmação + política de retenção legal) |
+
+**Config Telegram (write-only):**
+
+```json
+{
+  "token": "123456:ABC...",
+  "allowed_users": [123456789],
+  "default_chat_id": 123456789
+}
+```
+
+Resposta nunca devolve o token; `masked_token` no máximo
+`123456:••••••••••••••••••••••••••ABC4`.
+
+## 3. Compatibilidade com endpoints internos existentes
+
+Os endpoints atuais do EVA Go continuam existindo para Web UI/scripts/testes
+no aparelho/host, mas **não devem ser expostos diretamente à internet** nem
+usados pelo app como API pública:
+
+| Endpoint atual | Uso atual | Como a API Mobile v1 se relaciona |
+|---|---|---|
+| `GET /scheduler/status` | running, reminders_enabled, tasks | `/api/v1/reminders` + `/api/v1/settings/reminders` |
+| `GET/POST/PUT/DELETE /scheduler/tasks` | CRUD `ScheduledTask` | `/api/v1/reminders` (mesma validação de corte 21h) |
+| `GET /scheduler/reminders` | `reminders_log.json` | `/api/v1/reminders/log` |
+| `GET/POST /scheduler/ack?id=` | ack manual opcional | `/api/v1/reminders/{id}/ack` |
+| `GET /help/status`, `GET /help/log` | status/log de ajuda | `/api/v1/help/status`, `/api/v1/help/incidents` |
+| `POST /help/test?level=` | teste real | `/api/v1/help/test` com `dry_run` padrão |
+| `GET/POST /api/alexa/chat`, `/api/alexa/result` | skill Alexa | mantidos no Core; app consulta status/teste, não usa como cliente |
+| `GET/PUT /device_alert` (se exposto) / arquivo `device_alert.json` | alertas de aparelho | `/api/v1/device-alerts/*` (adaptador) |
+| `GET /config`, `/config/save` | Web UI/config | edição de segredos via `/api/v1/admin` e nunca via app público |
+| `POST /telegram/*` | bot Telegram | `/api/v1/channels/telegram/*` |
+| `/files`, `/upload`, `/download`, `/terminal` | Web UI/terminal | **bloqueados** para o app/API mobile; não expandir escopo |
+
+## 4. Integração com OpenGate, HermesGate e gateway OpenAI-compatível
+
+### 4.1 Camada de roteamento no Eva Core
+
+```
+chatRequest(session, channel, purpose)
+  └─ resolve perfil/rota por prioridade:
+       1. rota explícita do canal (alexa_gateway/alexa_model/alexa_api_key
+          para Alexa; perfil "voz" para voz; padrão para app/Web)
+       2. gateway configurado em ~/.eva/config.json:
+          - gateway_mode = "direct": deriva URL do modelo
+          - senão: gateway OpenAI-compatível (ex.: AI-gatiator)
+       3. OpenGate (se habilitado e acessível)
+       4. HermesGate (se habilitado, acessível e permitido para o conteúdo)
+  └─ tenta na ordem; em 429/5xx/timeout/recusa → próximo (circuit breaker,
+     cooldown, probe) e registra rota/modelo/duração/uso
+```
+
+- Timeouts: gateway/OpenGate até `fallback_attempt_timeout` (padrão 5 min)
+  para tarefas longas; para voz/Alexa usar orçamento curto (≤ 7–10 s) e
+  modelo rápido; nunca deixar ajuda/emergência dependendo do LLM.
+- Circuit breaker: cooldown 5 min por modelo/rota com falha; probe 60 s;
+  resposta de erro padronizada ao app (`503 gateway_unavailable`).
+- Saúde: `GET /api/v1/gateways` testa `GET /v1/models` (OpenGate/HermesGate) ou
+  endpoint base; para HermesGate `GET /healthz`.
+
+### 4.2 Contrato com gateway OpenAI-compatível (AI-gatiator/API direta)
+
+`POST <gateway>/v1/chat/completions` (ou URL completa configurada em
+`gateway`, ex.: `http://localhost:1313/v1/chat/completions`):
+
+```json
+{
+  "model": "modelo-configurado",
+  "messages": [
+    {"role": "system", "content": "persona/memória do EVA"},
+    {"role": "user", "content": "texto"}
+  ],
+  "stream": false
+}
+```
+
+Cabeçalho `Authorization: Bearer <llm_api_key>` quando houver chave; sem
+chave em gateway local. Resposta extrai `choices[0].message.content`;
+erros `429/5xx/timeout` disparam fallback. Nunca logar corpo inteiro com PII
+em produção.
+
+### 4.3 Contrato com OpenGate
+
+Base: `opengate_url` (ex.: `http://127.0.0.1:2211` ou tailnet
+`http://100.84.89.38:2211`), token `OPENGATE_TOKEN`/`-token`.
+
+- `GET /v1/models` → lista de modelos disponíveis (`data[].id`).
+- `POST /v1/chat/completions` (JSON OpenAI):
+  - headers: `Authorization: Bearer <OPENGATE_TOKEN>` (se configurado),
+    `X-Session-Id: <session_id>` (continuidade por sessão; `last` só para
+    uso explícito), `X-Auto-Approve: true` **apenas** em sessão confiável do
+    aparelho da Dona Zete (o OpenGate executa ferramentas no host; não usar
+    em sessões de terceiros);
+  - modelo pode usar prefixo `opengate/...`; OpenGate aplica `modelOrder`
+    com fallback `attemptTimeout`/`cooldown`/`probeTimeout`/`totalTimeout`;
+  - `stream: false` para voz/Alexa; SSE suportado para texto se desejado;
+  - resposta OpenAI padrão; erros 401/403/429/5xx ou timeout disparam próxima
+    rota do Eva Core.
+- Segurança: OpenGate é poderoso (executa ferramentas/arquivos no host);
+  expor somente na tailnet/localhost com token, nunca na internet pública. O
+  app **não** chama OpenGate diretamente.
+
+### 4.4 Contrato com HermesGate
+
+Base: `hermesgate_url` (padrão `http://127.0.0.1:2212`), token
+`HERMESGATE_TOKEN`/`-token`.
+
+- `GET /healthz` → `ok`.
+- `GET /v1/models` → somente IDs terminados em `:free`; com `-pick
+  round-robin` o HermesGate rotaciona; `auto-free` escolhe um.
+- `POST /v1/chat/completions`:
+  - `model: "auto-free"` ou id `:free` específico;
+  - `stream: false` preferido; `stream: true` devolve SSE com um único chunk
+    no final (um disparo `hermes -z` só imprime resposta final), então o app
+    deve tratar como resposta única;
+  - `Authorization: Bearer <HERMESGATE_TOKEN>` se configurado;
+  - `usage` vem do ledger `--usage-file` do hermes.
+- **Política de dados:** modelos `:free` podem passar por provedor externo.
+  `allow_sensitive` deve ser `false` por padrão; o Core só usa HermesGate
+  para perguntas genéricas quando o dono habilitar explicitamente. Nunca
+  enviar transcrição de ajuda/emergência, localização, rotina de remédios,
+  telefone ou histórico de saúde para HermesGate.
+
+### 4.5 Cadeia e observabilidade
+
+- Registrar por requisição: `request_id`, `channel`, `route`, `model`,
+  `latency_ms`, `fallback_from`, `tokens` (se disponível), `status`; sem
+  conteúdo sensível e sem chaves.
+- Usar `alexa_gateway/alexa_model/alexa_api_key` (ou perfil rápido de voz)
+  para cumprir ~8 s da Alexa; no A56 o caminho é OpenGate no host via tailnet
+  com modelo rápido (ex.: `deepseek/deepseek-flash`), como já verificado.
+- Testes de contrato devem simular gateway, OpenGate e HermesGate com servidores
+  HTTP locais/fake; nunca chamar APIs reais em teste automatizado.
+
+## 5. Contrato da skill Alexa (mantido no Core)
+
+- `POST /api/alexa/chat`
+  - Auth: `Authorization: Bearer <token>` (constante; token `EVA_ALEXA_TOKEN`
+    ou `alexa_token` em `config.json`; < 24 caracteres → 503).
+  - Corpo ≤ 8 KB, `text` ≤ 500 caracteres, `session_id` sanitizado
+    `[A-Za-z0-9._:-]` até 64, `wait_ms` padrão 6000/máx 7000.
+  - Resposta `{reply, pending, session_id?, error?}`; `reply` limpo para voz
+    (sem markdown/links/emojis, máx. 600 caracteres).
+- `GET /api/alexa/result?session_id=&wait_ms=` → mesma resposta para job
+  pendente (job expira em 2 min; resultado antigo não lido é descartado).
+- Listener dedicado `EVA_ALEXA_ADDR` (ex.: `0.0.0.0:11314`) só com essas
+  duas rotas; exposto via relay + Tailscale Funnel (host ligado) ou outro
+  túnel HTTPS. A Web UI/terminal nunca nesse listener.
+- Persona/memória: `EVA_ALEXA_MEMORY` > `alexa_memory` no config >
+  `~/.eva/alexa/memory.md` > memória padrão. Modelo rápido via `alexa_*`.
+- Lembretes Alexa: skill cria via Reminders API somente dentro de sessão aberta
+  e após permissão no app Alexa; horários fixos em `alexa/lambda/config.js`
+  (08:00, 14:00, 22:00) — não confundir com a rotina local do app (que corta
+  às 21:00). Documentar para o dono que são conjuntos separados.
+- Limitações: frase de abertura obrigatória, ~8 s por resposta, sessão fecha
+  após silêncio, pendente não sobrevive a restart do Core.
+
+## 6. Contrato do Telegram (mantido no Core)
+
+- Bot API via long polling (`getUpdates`), cliente IPv4, timeout 75 s,
+  retry, texto puro (sem `parse_mode`), divisão 4096 caracteres, sem logar
+  token (scrub `bot<token>`).
+- `allowed_users` vazio = ninguém; comandos só para autorizados; comandos
+  desconhecidos logam e respondem ajuda.
+- Comandos e respostas: ver FR-10. Interceptor de ajuda lê resposta do Júnior
+  (texto/áudio) somente com pedido aberto (< 30 min) e cancela escalonamento.
+- Envio de localização nativa via `sendLocation(chat_id, latitude, longitude,
+  horizontal_accuracy)`; voz via `sendVoice` multipart OGG/Opus; documento
+  via `sendDocument` (fallback WAV).
+- O Core expõe status/config via API Mobile v1; o app não faz polling do
+  Telegram diretamente e nunca recebe o token do bot.
+
+## 7. Versionamento e compatibilidade
+
+- URL versionada `/api/v1`; campos novos são aditivos; clientes devem ignorar
+  campos desconhecidos. Quebra de contrato exige `/api/v2` ou negociação de
+  `X-Eva-Api-Version`.
+- Respostas incluem `X-Eva-Core-Version`; app registra e bloqueia funções
+  incompatíveis com mensagem clara no modo Cuidador.
+- Testes de contrato em `docs/specs`/`contract/` (fixtures JSON) devem rodar
+  contra servidor fake e contra o Core real em modo teste/dry-run.
