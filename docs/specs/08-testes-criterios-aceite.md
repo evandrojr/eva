@@ -5,14 +5,14 @@
 | Camada | O que testar | Ferramentas sugeridas |
 |---|---|---|
 | Unitário (Kotlin comum) | classificador de ajuda, parser de confirmação, cálculo de próxima execução/corte 21h/janela de datas, histerese/cooldown de bateria/parado, resumo diário, sanitização de fala, fila offline/idempotência, clientes HTTP (mock) | `./gradlew :shared:jvmTest` / `allTests`, Kotlin Coroutines Test, Ktor MockEngine/MockK |
-| Contrato | JSONs da API Mobile v1, compatibilidade com `ScheduledTask`/`HelpLogEntry`, erros padronizados, OpenGate/HermesGate fake, pareamento/contas/sync remota | fixtures JSON + testes de schema + servidor fake + `httptest` no Go |
+| Contrato | JSONs da API Mobile v1, compatibilidade com `ScheduledTask`/`HelpLogEntry`, erros padronizados, OpenGate/HermesGate fake, pareamento/contas/sync remota, **endpoint remoto de IA** (`eva_core` e `openai_compatible`), `/settings/ai`, `/voice/transcribe`, fila offline de socorro | fixtures JSON + testes de schema + servidor fake + `httptest` no Go |
 | UI (Compose Multiplatform) | fluxos Dona Zete/Cuidador/onboarding, textos pt-BR, estados de permissão/erro, acessibilidade (semântica, tamanho de alvo, contraste) | Compose UI Test (`androidComposeTestRule`, `runComposeUiTest`), screenshot/golden quando disponível |
 | Integração Android | AlarmManager/WorkManager, notificações, TTS/STT, foreground service, SMS/telefone (emulador com simulação), GPS fake, boot, battery/motion, atualização de APK | emulador Android API 29/33/34/35, aparelho real A56 (SM-A566E) |
 | Integração iOS | notificações locais agendadas, BGTask (quando o sistema agendar), AVSpeech, CLLocationManager simulada (GPX), Shortcuts/App Intents, call/SMS assistance (simulador/iPhone real), camada Swift fina | Xcode Simulator iOS 16/17/18 + iPhone real |
 | Ponta a ponta | app ↔ Eva Core hospedado fake/real em dry-run ↔ Telegram de teste ↔ gateway fake; alertas sem contatos reais; modo legado/Termux | ambiente de teste com bot Telegram de teste e números fictícios; nunca acionar 192 |
 | Acessibilidade | TalkBack/VoiceOver, fonte 200%, contraste, fluxo só com leitor de tela | Android Accessibility Scanner, Xcode Accessibility Inspector, teste manual com usuária/piloto |
 | Segurança | token não aparece em log/resposta, TLS, cofre, SQLite cifrado, revogação, rate limit, idempotência, permissões negadas, isolamento por workspace, OTP/MFA, sessão de suporte | testes automatizados + revisão manual/pen test leve |
-| Bateria/desempenho | consumo do serviço de voz/GPX/background, latência de TTS/alerta, cold start | Android Battery Historian/Perfetto, Xcode Instruments |
+| Bateria/desempenho/leveza | memória PSS/RSS em uso típico e pico, snapshot de heap, tamanho do APK/IPA, ausência de OpenCode/Hermes/LLM/modelos/binários de inferência/FFI Go, lista de processos/threads, bateria em 24 h, latência de TTS/alerta, cold start, resposta offline | Android Battery Historian/Perfetto/`dumpsys meminfo`, Xcode Instruments/`leaks`, análise de APK/AAB/IPA (`unzip`, `apkanalyzer`, `nm`/`otool`), teste em modo avião |
 | Regressão de paridade | mesmos casos de `classify_test.go` e `reminder_test.go` no app (Kotlin) e no Core Go | tabela de vetores compartilhada (`fixtures/help_vectors.json`, `fixtures/reminder_vectors.json`) |
 
 ### 1.1 Regras de ouro para testes perigosos
@@ -41,8 +41,10 @@
 - [ ] AC-01.2 No primeiro uso, o app explica o consentimento em linguagem
       simples e só avança após aceite registrado (`ConsentRecord`).
 - [ ] AC-01.3 O cuidador autenticado gera QR + código de 6 dígitos; escanear
-      ou digitar o código cria `device_id`, tokens e carrega perfil/rotina;
-      código expirado/errado retorna erro claro e bloqueia após 5 tentativas.
+      ou digitar o código cria `device_id`, tokens, carrega perfil/rotina e o
+      descritor do endpoint remoto de IA (tipo/URL/modelo/auth_mode, sem
+      segredos); código expirado/errado retorna erro claro e bloqueia após 5
+      tentativas.
 - [ ] AC-01.4 Tokens ficam no Keychain/Keystore e não aparecem em logs,
       backups ou `SharedPreferences`/`UserDefaults`; QR não contém segredos
       nem dados de saúde.
@@ -136,21 +138,29 @@
 - [ ] AC-04.5 “Gerar resumo de teste” funciona em `dry_run` e não envia
       mensagem real quando o modo teste está ativo.
 
-### AC-05 — Voz, wake word, STT e TTS (FR-05)
+### AC-05 — Voz, STT remoto/nativo e TTS (FR-05)
 
-- [ ] AC-05.1 `[Android]` Com serviço ativo, dizer “Oi Eva” (ou “Ei Eva”/“Eva”)
-      dispara bipe, sobe volume de mídia para ≥ 80% se necessário e abre a
-      escuta em ≤ 1,5 s; a notificação persistente indica que está ouvindo.
+- [ ] AC-05.1 `[Android]` Tocar em “Falar com a Eva” (ou usar atalho/assistente
+      do sistema “Oi Eva”, se configurado) dispara bipe, sobe volume de mídia
+      para ≥ 80% se necessário e abre a escuta em ≤ 1,5 s; microfone só fica
+      ativo durante a interação, sem serviço contínuo de escuta nem modelo de
+      wake word embutido.
 - [ ] AC-05.2 `[iOS]` O botão “Falar com a Eva” e o atalho Siri/App Intents
       abrem a escuta; o app deixa claro que não escuta em segundo plano.
 - [ ] AC-05.3 A resposta do agente é falada por inteiro, sanitizada (sem
-      markdown/links/emojis), em voz pt-BR lenta; “Parar voz” interrompe no
-      meio e “Ouvir de novo” repete.
+      markdown/links/emojis), em voz pt-BR lenta e nativa quando disponível;
+      “Parar voz” interrompe no meio e “Ouvir de novo” repete; sem voz nativa,
+      mostra notificação/texto e registra a limitação.
 - [ ] AC-05.4 Se o STT não entender, o app avisa e pede para repetir; um
-      “socorro” dito enquanto o agente pensa é tratado na hora, sem esperar o
-      LLM.
-- [ ] AC-05.5 O próprio TTS não dispara wake word nem confirma recado
-      (teste com eco/volume alto).
+      “socorro” dito enquanto o endpoint remoto pensa é tratado na hora pelo
+      classificador local, sem esperar a rede; sem rede e sem STT do sistema,
+      o app avisa e oferece botões de socorro/ajuda/recado.
+- [ ] AC-05.5 O próprio TTS não dispara comandos nem confirma recado (teste
+      com eco/volume alto).
+- [ ] AC-05.6 Nenhum arquivo/modelo/processo de STT ou wake word local
+      (`whisper.cpp`, `sherpa-onnx`, `openWakeWord`, `Porcupine`) existe no
+      pacote/processo do app; transcrição usa sistema nativo ou endpoint remoto
+      com consentimento e áudio temporário apagado após uso.
 
 ### AC-06 — Alexa (FR-06)
 
@@ -199,8 +209,14 @@
 - [ ] AC-08.7 Recado só é enviado após “sim/pode mandar”; “não/deixa” cancela;
       recado nunca liga nem envia SMS por sucesso.
 - [ ] AC-08.8 Sem internet, o fallback tenta SMS e/ou ligação conforme
-      plataforma/permissão; o 192 nunca é acionado automaticamente.
-- [ ] AC-08.9 Nenhum fluxo detecta queda por acelerômetro.
+      plataforma/permissão, o incidente fica `pendente_offline` na fila com
+      retry/backoff persistente, a usuária/cuidador veem aviso claro de aviso
+      remoto pendente e a resposta calma local é falada; ao reconectar, a fila
+      é drenada com `Idempotency-Key` sem duplicar alerta e marcando
+      `atrasado`/`sent_at` original. O 192 nunca é acionado automaticamente.
+- [ ] AC-08.9 Nenhum fluxo detecta queda por acelerômetro e nenhum fluxo de
+      ajuda/socorro chama IA local ou depende do endpoint remoto de IA para
+      classificar, responder ou registrar.
 
 ### AC-09 — Bateria baixa e celular parado (FR-09)
 
@@ -231,33 +247,59 @@
 - [ ] AC-10.4 Resposta do Júnior (texto/áudio) a pedido aberto é falada em
       voz alta com bipe e cancela a escalada; comandos não contam como resposta.
 
-### AC-11 — Agente e gateways (FR-11)
+### AC-11 — Endpoint remoto de IA configurável (FR-11)
 
-- [ ] AC-11.1 `POST /api/v1/chat` devolve resposta do agente no prazo para
-      texto; em canal de voz devolve texto sanitizado e completo; trabalho
-      pesado devolve `pending` e `GET /chat/result` entrega depois.
+- [ ] AC-11.1 Modo padrão `eva_core`: `POST /api/v1/chat` devolve resposta do
+      agente no prazo para texto; em canal de voz devolve texto sanitizado e
+      completo; trabalho pesado devolve `pending` e `GET /chat/result` entrega
+      depois; `/api/v1/voice/transcribe` transcreve áudio temporário e apaga o
+      arquivo.
 - [ ] AC-11.2 Com o gateway principal fora (timeout/5xx/429), o Core tenta
       OpenGate e, se permitido/não sensível, HermesGate; registra rota,
-      modelo, latência e fallback.
+      modelo, latência e fallback. No app inexiste fallback para IA local.
 - [ ] AC-11.3 OpenGate recebe Bearer (quando configurado), `X-Session-Id` e
       `X-Auto-Approve` apenas em sessão confiável; HermesGate recebe
       `auto-free`/`:free` e trata SSE de chunk único corretamente.
 - [ ] AC-11.4 Dados sensíveis (transcrição de ajuda, localização, rotina de
-      remédios) nunca são enviados ao HermesGate/`:free` com a política padrão.
-- [ ] AC-11.5 Falha total dos gateways responde de forma calma, não quebra
-      lembrete/socorro e não vaza chaves em erro/log.
-- [ ] AC-11.6 O app nunca contém chave de LLM/token de bot; apenas fala com o
-      Core e exibe status das rotas no modo Cuidador.
+      remédios) nunca são enviados ao HermesGate/`:free` com a política padrão,
+      nem pelo Core nem pelo app em endpoint direto.
+- [ ] AC-11.5 Falha total do endpoint/Core responde de forma calma, não quebra
+      lembrete/socorro/TTS local e não vaza chaves/tokens em erro/log; o app
+      mostra banner de offline/indisponível e botão “Tentar de novo”.
+- [ ] AC-11.6 O cuidador autenticado (local ou remoto) configura endpoint
+      remoto (`kind`, `base_url`, `model`, `auth_mode`, token write-only,
+      `allow_sensitive`, timeout) em `/api/v1/settings/ai` ou no Modo Cuidador,
+      testa conexão (`/settings/ai/test`, `/v1/models`, `/healthz`), vê status/
+      latência e o token sempre mascarado em UI/log/resposta/exportação;
+      `AuditLog` registra a alteração e `config_changed` sincroniza no aparelho.
+- [ ] AC-11.7 Modo direto `openai_compatible` (gateway/OpenGate/HermesGate):
+      app chama `POST <base_url>/v1/chat/completions` com Bearer do cofre, sem
+      `X-Auto-Approve` por padrão, timeout/erros tratados, URL validada (sem
+      `file://`/loopback/redirect arbitrário; HTTP privado só com aviso
+      explícito) e token removido em “Sair e apagar”/revogação.
+- [ ] AC-11.8 O app nunca contém chave de LLM/token de bot embutido nem
+      binário/modelo de OpenCode/Hermes/LLM; apenas fala com o Core/endpoint
+      remoto e exibe status das rotas no modo Cuidador.
 
-### AC-12 — Offline e sincronização (FR-12)
+### AC-12 — Offline, atendimento local e sincronização (FR-12)
 
-- [ ] AC-12.1 Com rede desligada, lembrete local, classificação de socorro,
-      TTS e registro funcionam; alerta/Telegram fica na fila com estado
-      visível no modo Cuidador.
-- [ ] AC-12.2 Ao reconectar, a fila é drenada em ordem, com
-      `Idempotency-Key`; reenvio do mesmo incidente não duplica no Core/Telegram.
-- [ ] AC-12.3 Conflito de edição de lembrete converge para a versão mais
+- [ ] AC-12.1 Com rede desligada (modo avião), lembrete/alarme local,
+      classificação de socorro, resposta calma, TTS nativo quando disponível,
+      registro de adesão, localização (GPS), alertas de bateria/celular parado e
+      tentativa de SMS/ligação funcionam; alerta/Telegram/eventos ficam na fila
+      com estado visível no modo Cuidador.
+- [ ] AC-12.2 Sem rede, “Falar com a Eva”/conversa livre mostra mensagem clara
+      de que a conversa precisa de internet e que os remédios e o socorro
+      continuam funcionando; nenhuma tentativa de IA local/processo de modelo é
+      iniciada; o botão “Tentar de novo” funciona ao voltar a rede.
+- [ ] AC-12.3 Ao reconectar, a fila é drenada em ordem, com
+      `Idempotency-Key`; reenvio do mesmo incidente não duplica no Core/Telegram;
+      itens antigos ficam `atrasado` com horário original e não são despejados
+      como novos; chat não é reenviado automaticamente sem ação da usuária.
+- [ ] AC-12.4 Conflito de edição de lembrete converge para a versão mais
       recente sem apagar histórico de disparos.
+- [ ] AC-12.5 A fila sobrevive a reinício/crash do app, tem tamanho máximo e
+      expurgo, e não cresce indefinidamente em uso offline prolongado.
 
 ### AC-13 — Modo Cuidador (FR-13)
 
@@ -267,6 +309,11 @@
       reais do Core/diagnóstico; ações sensíveis pedem confirmação e auditam.
 - [ ] AC-13.3 “Testar ajuda/emergência” funciona em `dry_run` sem ligar para
       contatos reais.
+- [ ] AC-13.4 A tela “Endpoint remoto de IA” permite ver tipo/URL/modelo/status,
+      testar conexão e alterar URL/tipo/modelo/token (mascarado, write-only),
+      avisa sobre `:free`/dados sensíveis e deixa explícito que nenhuma IA/
+      runtime é instalado no celular; diagnóstico mostra memória, fila offline
+      e `local_ai=false`.
 
 ### AC-14 — Privacidade/LGPD (FR-14)
 
@@ -278,8 +325,8 @@
 - [ ] AC-14.3 Logs/respostas de erro nunca contêm tokens, chaves ou áudio
       bruto; banco local cifrado e backup automático desabilitado.
 - [ ] AC-14.4 Tela de privacidade lista destinatários (Telegram/Matrix/Alexa/
-      LLM/push) e retenção; `allow_sensitive` do HermesGate está desligado por
-      padrão.
+      endpoint remoto de IA/provedor LLM/push) e retenção; `allow_sensitive`
+      do HermesGate/`:free` está desligado por padrão também no endpoint direto.
 
 ### AC-15 — Acessibilidade (FR-15)
 
@@ -291,6 +338,29 @@
       ≥ 56 dp (recomendado 64 dp).
 - [ ] AC-15.4 Todos os textos de fala e tela principais em pt-BR, sem artigo
       antes de nomes, revisados por falante baiano.
+
+### AC-18 — App fino, leveza e ausência de IA local (FR-01/FR-11/FR-12, NFR-02)
+
+- [ ] AC-18.1 Análise estática/binária do APK/AAB e IPA não encontra
+      OpenCode, Hermes, LLM, pesos/modelos (`.gguf`, `.bin` de modelo, `.tflite`
+      de LLM etc.), `whisper.cpp`, `sherpa-onnx`, `openWakeWord`, `Porcupine`,
+      bibliotecas de inferência nem o Eva Core Go/FFI; não há download de
+      modelo em runtime.
+- [ ] AC-18.2 Memória em uso típico ≤ 150 MB PSS (Android) e ≤ 120 MB (iOS),
+      pico ≤ 250 MB, background ≤ 40 MB, sem vazamento em 24 h; instalação
+      ≤ 40 MB; cold start ≤ 2,5 s.
+- [ ] AC-18.3 Bateria em uso típico sem chamadas de voz ≤ 3% em 24 h; não há
+      serviço contínuo de microfone/wake word em primeiro plano; microfone só
+      ativa durante “Falar com a Eva”.
+- [ ] AC-18.4 Em modo avião permanecem funcionando: lembretes/alarmes, TTS
+      nativo (quando instalado), registro de adesão, localização, alerta de
+      bateria/celular parado e socorro com fila/retry/aviso claro; conversa/STT
+      remoto ficam claramente indisponíveis, sem IA local.
+- [ ] AC-18.5 O endpoint remoto de IA é configurável por pareamento e pelo
+      Modo Cuidador (URL, tipo, autenticação/token, modelo, teste de conexão);
+      padrão `eva_core` hospedado; troca para gateway/OpenGate/HermesGate
+      remoto funciona sem instalar nada no aparelho e com auditoria/segredo
+      protegido.
 
 ## 3. Casos de teste de paridade (vetores)
 
@@ -339,14 +409,17 @@
 | Android real A56 (SM-A566E) — referência do EVA atual | testes de voz, TTS, volume, Telegram, GPS, bússola de chamadas, bateria, atualização de APK |
 | iPhone físico suportado (iOS 16+) + Simulador | fase posterior: notificações locais, TTS, localização GPX, Shortcuts, limitações de call/SMS |
 | Eva Core hospedado fake (servidor HTTP local) | contratos, contas/papéis, pareamento, sync remota, falhas 401/429/5xx/timeout, fallback de gateways |
-| Eva Core real em `dry_run` | integração ponta a ponta com Telegram de teste e gateway fake/local |
+| Eva Core real em `dry_run` | integração ponta a ponta com Telegram de teste e gateway fake remoto |
 | Eva Core legado no A56 (Termux) | compatibilidade do modo legado/avançado, pareamento por código/QR e suporte remoto |
-| Gateway fake (OpenAI/OpenGate/HermesGate) | fallback, SSE, modelos `:free`, timeouts |
+| Gateway fake remoto (OpenAI/OpenGate/HermesGate) | fallback, SSE, modelos `:free`, timeouts, endpoint direto configurado no app (Bearer write-only), 401/403/429/5xx |
+| Modo avião / rede instável | funções locais determinísticas, fila/retry de socorro, aviso claro de offline, retomada da fila sem duplicar |
+| Medição de leveza | `dumpsys meminfo`/Perfetto/Battery Historian (Android), Instruments/leaks (iOS), tamanho do pacote, inspeção de conteúdo do APK/IPA |
 | TalkBack + VoiceOver + Accessibility Scanner/Inspector | acessibilidade |
 
 ## 5. Critério de saída do MVP
 
-Todos os `AC` acima para **Android** (alvo primário do MVP, com adaptações
+Todos os `AC` acima — incluindo **AC-18 (app fino, sem IA local, memória/
+bateria/offline)** — para **Android** (alvo primário do MVP, com adaptações
 explícitas) e preparação/validação equivalente de **iOS** na fase seguinte,
 zero P0/P1 abertos em segurança/privacidade, testes unitários ≥ 80% nas regras
 de negócio, roteiro de teste manual executado em pelo menos um Android real

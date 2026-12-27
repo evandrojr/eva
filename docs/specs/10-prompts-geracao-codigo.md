@@ -31,9 +31,24 @@ Regras invioláveis:
 - Nada de detecção de queda por acelerômetro.
 - Emergência/ajuda/recado são classificados por regras determinísticas
   (porte fiel de internal/help/classify.go); o LLM nunca decide emergência.
-- O app não contém chaves de LLM, token de bot Telegram, token Alexa ou senha
-  Matrix; tudo isso fica no Eva Core (hospedado por padrão no modo standalone,
-  ou local/legado), exposto via /api/v1 autenticada.
+- **Thin client sem IA local (QA-16):** o app NÃO instala, embute, baixa nem
+  executa OpenCode, Hermes, LLM, modelo local, runtime/biblioteca de inferência
+  (whisper.cpp/sherpa-onnx/openWakeWord/Porcupine/llama.cpp etc.) nem o Eva
+  Core Go/FFI. O app é leve (memória/bateria/tamanho NFR-02), mantém local e
+  determinístico o cuidado (remédios/alarmes, TTS nativo quando possível,
+  registro de adesão, localização, bateria/celular parado, socorro com
+  fila/retry e aviso claro offline) e chama um **endpoint remoto de IA
+  configurável**: Eva Core hospedado/auto-hospedado/legado (padrão) ou gateway
+  OpenAI-compatível/OpenGate/HermesGate remoto configurado no Modo Cuidador
+  com URL, autenticação/pareamento e token write-only no Keychain/Keystore.
+- O app não contém chaves de provedor de LLM embutidas, token de bot Telegram,
+  token Alexa ou senha Matrix; tudo isso fica no Eva Core (hospedado por padrão
+  no modo standalone, ou auto-hospedado/legado remoto), exposto via /api/v1
+  autenticada. Em endpoint direto opcional, o token específico do endpoint fica
+  no cofre do aparelho, mascarado, nunca em QR/log/backup/exportação.
+- Sem rede: conversa/STT remoto não funcionam e o app avisa com clareza; não
+  existe fallback de IA local. Socorro/ajuda offline usa classificador local,
+  resposta calma, SMS/ligação e fila persistente com retry/idempotência.
 - Usuário comum nunca precisa de Termux, terminal, scripts, SSH, URL de
   servidor, token ou edição de arquivos: instalação por loja/APK com onboarding
   guiado, pareamento por QR/código do cuidador, permissões explicadas passo a
@@ -44,8 +59,10 @@ Regras invioláveis:
   suporte, nunca requisito.
 - UI e domínio compartilhados em Kotlin Multiplatform + Compose Multiplatform;
   Android nativo em Kotlin primeiro, iOS depois com camada fina em Swift para
-  chamadas/SMS, segundo plano, notificações, TTS, GPS e wake word. Flutter não
-  é obrigatório.
+  chamadas/SMS, segundo plano, notificações, TTS, GPS e atalhos/assistentes do
+  sistema. Flutter não é obrigatório.
+- Captura de voz sob demanda (botão/atalho), sem serviço contínuo de
+  microfone/modelo de wake word; STT nativo do sistema ou endpoint remoto.
 - Não implemente o que não está no escopo da tarefa; não instale nada em
   celulares; não faça commit de arquivos de segredo (configs com token, .env,
   secrets.js, matrix.json).
@@ -68,8 +85,11 @@ com:
 - Telas iniciais: `OnboardingPage` (escolha “Sou cuidador”/“Vou usar a Eva”,
   QR/código, permissões passo a passo), `ZeteHomePage` (4 ações grandes:
   Falar com a Eva, Preciso de ajuda, Lembretes de hoje, Mandar minha
-  localização; rodapé último recado/Parar voz) e `CaregiverGate` (PIN/biometria
-  + placeholder das abas do doc 06 + “Adicionar aparelho”).
+  localização; rodapé último recado/Parar voz + aviso claro de offline) e
+  `CaregiverGate` (PIN/biometria + placeholder das abas do doc 06, incluindo
+  “Endpoint remoto de IA” com URL/tipo/modelo/token write-only/testar conexão
+  e “Adicionar aparelho”); textos deixam explícito que a IA roda fora do
+  aparelho e nada de OpenCode/Hermes/modelo local é instalado.
 - Widgets reutilizáveis acessíveis: `BigActionButton` (ícone+rótulo+semântica
   TalkBack/VoiceOver), `StatusCard`, `EmergencyCard`, com testes de UI
   Compose verificando rótulos, tamanho mínimo e navegação por leitor de tela.
@@ -92,9 +112,14 @@ nativas mínimas:
   com UNUserNotificationCenter e ações "Ouvir de novo"/"Parar voz").
 - `NotificationCenter`: canais Android ("Remédios", "Emergência", "Alertas do
   aparelho"), permissão runtime Android 13+; Swift para autorização/ações iOS.
-- `SpeechEngine`: TTS pt-BR (Android TextToSpeech, stream MUSIC; iOS
+- `SpeechEngine`: TTS pt-BR nativo (Android TextToSpeech, stream MUSIC; iOS
   AVSpeechSynthesizer pt-BR, rate lento), volume relativo e evento de
   conclusão; no Android subir volume de mídia para 80% se abaixo.
+- `SpeechInput`: captura de áudio só sob demanda (botão/atalho) com permissão
+  em contexto, sem serviço contínuo de microfone; STT do sistema
+  (`SpeechRecognizer`/`SFSpeechRecognizer`) ou envio temporário ao endpoint
+  remoto (Core `/voice/transcribe`); sem modelo/biblioteca de STT/wake word
+  embutido no aparelho.
 - `LocationSource`: contrato getCurrent(policy gps→network→last, timeouts
   30/15/10s) com implementação nativa (FusedLocation/LocationManager; Swift
   CLLocationManager) e fake para testes.
@@ -102,10 +127,12 @@ nativas mínimas:
   ACTION_CALL/ACTION_DIAL, SmsManager) e iOS (tel:, sms: assistido em Swift).
 - `MotionSource`: atividade/movimento apenas para celular parado; PROIBIDO
   detectar queda.
-- `SecureStore`: Keychain/Keystore via expect/actual; `HttpClient` Ktor com
-  TLS validado e `Idempotency-Key`/retry.
+- `SecureStore`: Keychain/Keystore via expect/actual; `HttpClient` Ktor leve
+  com TLS validado e `Idempotency-Key`/retry; `AiEndpointConfigStore`
+  (descritor do endpoint remoto de IA sem segredo + token no cofre, leitura de
+  pareamento/`settings/ai`, validação de URL HTTPS/Tailnet, sem IA local).
 - `AppUpdateChecker`: verificação de versão/assinatura para APK sideload e
-  link para loja; nunca baixar/executar código dinâmico.
+  link para loja; nunca baixar/executar código dinâmico nem modelo/IA local.
 Inclua testes unitários dos fakes/contratos e um teste de integração manual
 documentado; não peça permissões ainda, apenas declare strings de uso em
 Info.plist/AndroidManifest conforme doc 07. Android primeiro; iOS recebe
@@ -239,21 +266,29 @@ modo legado/Termux:
   `caregiver`, máximo 3 no MVP), perfis, `/pairing-codes` (gera QR + código de
   6 dígitos; hash no banco; uso único), `/devices`/revogação, `/support/sessions`
   (≤30min, auditada, sem terminal/SSH);
-- perfil/consentimentos/settings; CRUD reminders com validação corte 21h,
-  seed-mae idempotente, log, ack opcional, delivered; settings reminders
-  travando com config.json existente;
+- perfil/consentimentos/settings; **endpoint remoto de IA**:
+  `/settings/ai` GET/PUT/DELETE + `/settings/ai/test` (descritor sem segredo,
+  token write-only/mascarado, URL validada HTTPS/Tailnet, `allow_sensitive`,
+  auditoria e `config_changed`), `voice/transcribe` (áudio temporário ≤10MB/
+  30s, escopo `mobile:ai`, apaga após transcrever); nada de instalar IA no
+  app;
+- CRUD reminders com validação corte 21h, seed-mae idempotente, log, ack
+  opcional, delivered; settings reminders travando com config.json existente;
 - SSE `/events` (heartbeat 25s) + `/events/poll`; sync `version`/`ETag` para
   configuração remota; auditoria (`AuditLog`) e step-up em ações
   administrativas;
 - **compatibilidade legado/Termux:** adaptadores que leem/escrevem
   `~/.eva/*.json`, `/admin/pairing-codes` e endpoints atuais continuam
-  funcionando no A56/host; `management_mode` na resposta de pareamento;
+  funcionando no A56/host; `management_mode` (`hosted`/`self_hosted`/
+  `legacy_termux`, nunca embedded) e descritor `ai_endpoint` na resposta de
+  pareamento;
 - erros padronizados, `Idempotency-Key`, CORS desnecessário, limite de corpo,
   logs sem PII/token; testes HTTP com httptest cobrindo 401/403/409/422/429,
   isolamento entre workspaces, pareamento expirado/5 tentativas, papéis e
   revogação.
-Atualize o start do servidor para rodar em modo hospedado e também local/legado
-por config/env, sem expor Web UI/terminal na internet pública.
+Atualize o start do servidor para rodar em modo hospedado e também
+auto-hospedado remoto/legado por config/env, sem expor Web UI/terminal na
+internet pública e sem embutir o Core/IA no app.
 Critério: `go test ./...` passa; testes novos cobrem contrato e isolamento;
 nenhum segredo em log.
 ```
@@ -271,45 +306,67 @@ Implemente o fluxo de ajuda/emergência ponta a ponta:
   comandos `/loc`/`/localizacao` consultando aparelho via evento/polling e
   fallback último local;
 - App (Kotlin comum/Compose + camada plataforma Android Kotlin; iOS Swift
-  fina depois): tela/serviço de emergência (voz, botão, texto), resposta calma
-  exata do doc 01, envio de incidente, captura de áudio opcional, busca de
-  localização em paralelo (até 90s), sequência de ligações Android
+  fina depois): tela/serviço de emergência (voz sob demanda, botão, texto),
+  classificador determinístico local, resposta calma exata do doc 01 via TTS
+  nativo, envio de incidente ao endpoint remoto/Core, captura de áudio opcional,
+  busca de localização em paralelo (até 90s), sequência de ligações Android
   (CALL_PHONE -> registrar call_started/call_result; timer/registro) e iOS
   assistida (tel: com botões grandes/fala), fallback SMS conforme plataforma,
-  leitura de "Recado do Júnior" com bipe/cancelamento, outbox offline
-  idempotente;
-- proibir explicitamente ligar para 192 automaticamente.
+  leitura de "Recado do Júnior" com bipe/cancelamento, **fila offline
+  persistente com retry/backoff, aviso claro de “aviso pendente” na tela e no
+  Modo Cuidador**, drenagem idempotente ao reconectar (`atrasado`/`sent_at`
+  original, sem reenviar como novo);
+- proibir explicitamente ligar para 192 automaticamente e proibir IA local no
+  fluxo de ajuda/socorro.
 Testes: paridade de classificador, fluxo com Core fake, idempotência, dry-run
-sem contatos reais, eventos/ack/cancelamento, limite 90s de GPS.
-Critério: AC-07, AC-08, AC-12 (ajuda) cobertos em testes; nenhum teste usa
-números reais.
+sem contatos reais, eventos/ack/cancelamento, limite 90s de GPS, modo avião
+com fila/retry/aviso e sobrevivência a reinício.
+Critério: AC-07, AC-08, AC-12 (ajuda/offline) cobertos em testes; nenhum teste
+usa números reais.
 ```
 
-## Prompt 10 — Voz, wake word, TTS/STT e chat com gateways (F2)
+## Prompt 10 — Voz sob demanda, TTS nativo e endpoint remoto de IA (F2)
 
 ```text
-Implemente:
-- App Android (Kotlin nativo + serviço): foreground service "Eva está ouvindo"
-  (tipo microphone) com wake words configuráveis ("oi_eva"/"eva"/"boa eva"),
-  VAD, STT local/fallback, bipe, subir volume de mídia para 80% no wake, fila
-  de fala serializada, eco suprimido, agente em background uma pergunta por
-  vez, socorro tratado na hora, botões "Parar voz"/"Ouvir de novo", tela de
-  status/desligar;
+Implemente (thin client, SEM IA local):
+- App Android (Kotlin nativo): captura de áudio sob demanda pelo botão "Falar
+  com a Eva" ou atalho/assistente do sistema "Oi Eva" (sem serviço contínuo
+  de microfone, sem modelo de wake word embutido), bipe, subir volume de mídia
+  para 80%, permissão de microfone em contexto, indicador visível de escuta;
+  STT do sistema (`SpeechRecognizer`) quando disponível ou envio do áudio
+  temporário ao endpoint remoto (`POST /api/v1/voice/transcribe` no Core ou
+  STT do endpoint configurado), apagando o áudio após o uso; fila de fala
+  serializada, eco suprimido, endpoint remoto tratado em background uma
+  pergunta por vez com requisição cancelável, socorro tratado na hora no
+  classificador local, botões "Parar voz"/"Ouvir de novo", tela de status;
 - App iOS (fase seguinte, camada Swift fina): botão de escuta, Shortcuts/App
-  Intents "Oi Eva", STT/TTS nativos, mensagens claras de limitação; nada de
-  prometer escuta em background;
+  Intents "Oi Eva", STT/TTS do sistema, áudio remoto opcional; mensagens
+  claras de limitação; nada de prometer escuta em background;
 - App (Kotlin comum): sanitização de fala (sem markdown/links/emojis/código,
-  resposta completa; limite 600 para canais curtos), cliente `POST /api/v1/chat`
-  + polling `/chat/result` (wait_ms configurável) via Ktor;
-- Core: `/api/v1/chat`, `/chat/result`, `/voice/stop`, integração com
-  gateway/OpenGate/HermesGate conforme doc 05 (Bearer, headers, X-Session-Id,
-  X-Auto-Approve só sessão confiável, auto-free/:free, SSE chunk único,
-  circuit breaker/fallback, health/test endpoints, allow_sensitive=false para
-  HermesGate, perfis alexa_*/voz rápidos); manter `/api/alexa/chat` e
+  resposta completa; limite 600 para canais curtos); camada `domain/ai` com
+  endpoint remoto configurável:
+  (a) padrão `eva_core`: `POST /api/v1/chat` + polling `/chat/result` e
+      `/voice/transcribe` via Ktor com Bearer de dispositivo;
+  (b) avançado `openai_compatible`: URL/modelo/Bearer write-only no cofre
+      configurados no Modo Cuidador, `POST <base>/v1/chat/completions` sem
+      `X-Auto-Approve` por padrão, validação HTTPS/Tailnet, timeout curto,
+      bloqueio de dados sensíveis em `:free`/allow_sensitive=false;
+  (c) estado offline/indisponível com mensagem calma, sem fallback para IA
+      local, botão "Tentar de novo"; nenhum binário/modelo/biblioteca de
+      inferência/FFI Go no pacote; memória/bateria dentro do NFR-02;
+- Core: `/api/v1/chat`, `/chat/result`, `/voice/transcribe`, `/voice/stop`,
+  `/settings/ai` + `/settings/ai/test`, integração com
+  gateway/OpenGate/HermesGate (no servidor) conforme doc 05 (Bearer, headers,
+  X-Session-Id, X-Auto-Approve só sessão confiável, auto-free/:free, SSE chunk
+  único, circuit breaker/fallback, health/test endpoints, allow_sensitive=false
+  para HermesGate, perfis alexa_*/voz rápidos); manter `/api/alexa/chat` e
   `/api/alexa/result` intactos.
-Testes com servidores fake para cada gateway, timeout/429/5xx/fallback,
-sanitização, ausência de segredo em log e paridade de vetores de fala.
-Critério: AC-05, AC-06, AC-11 passam em testes; app não contém chaves.
+Testes com servidores fake para cada gateway e para endpoint direto
+(configuração, teste, 401/403/429/5xx/timeout, fallback, token mascarado),
+sanitização, ausência de segredo em log, offline com aviso claro, ausência de
+artefatos de IA local no build e paridade de vetores de fala.
+Critério: AC-05, AC-06, AC-11 e AC-18.1–18.5 passam em testes; app não contém
+chaves nem runtime/modelo de IA.
 ```
 
 ## Prompt 11 — Telegram completo e integração Alexa no modo Cuidador (F4)
@@ -336,10 +393,12 @@ Critério: AC-06, AC-10 e AC-13.2 (canais) cobertos.
 ```text
 Implemente no app (Kotlin comum/Compose) e no Core (Go):
 - Modo Cuidador com todas as abas do doc 06 (perfil, remédios, contatos,
-  canais, inteligência/gateways, localização, alertas do aparelho, resumo
-  diário, privacidade, sobre, diagnóstico, aparelhos e cuidadores,
-  atualizações, suporte), PIN/biometria, bloqueio por inatividade,
-  confirmação de ações sensíveis e AuditLog;
+  canais, **endpoint remoto de IA** com tipo/URL/modelo/token write-only/
+  testar conexão, localização, alertas do aparelho, resumo diário,
+  privacidade, sobre, diagnóstico com memória/fila offline/`local_ai=false`,
+  aparelhos e cuidadores, atualizações, suporte), PIN/biometria, bloqueio por
+  inatividade, confirmação de ações sensíveis e AuditLog; nenhuma tela oferece
+  instalar/baixar IA/OpenCode/Hermes/modelo local no celular;
 - onboarding standalone completo: “Sou cuidador” (conta/OTP/perfil) e “Vou
   usar a Eva” (QR/código do cuidador), permissões passo a passo, teste
   `dry_run` e tela final; nunca pedir Termux/terminal/script/SSH/URL/token;
@@ -349,8 +408,9 @@ Implemente no app (Kotlin comum/Compose) e no Core (Go):
   do cuidador lidas no aparelho, revogação de dispositivo/sessão e auditoria;
   Tailscale/SSH apenas em “Avançado/Legado”;
 - **modos de Core:** hospedado padrão provisionado no onboarding; modo
-  local/legado (A56/Termux) compatível por QR/endpoint em “Avançado/Legado”,
-  sem contaminar o fluxo comum;
+  auto-hospedado remoto/legado (host da família ou A56/Termux) compatível por
+  QR/endpoint em “Avançado/Legado”, sem contaminar o fluxo comum e sem embutir
+  Core/IA no aparelho;
 - **atualizações:** verificação de versão para APK sideload, “Atualizar
   agora” assinado, migração transacional preservando dados; loja automática;
 - **suporte:** exportar diagnóstico sem PII/segredos, código de suporte,
@@ -378,8 +438,9 @@ Revise todo o app para cumprir doc 06:
   ≥56dp (recomendado 64dp); não depender só de cor; reduzir movimento;
 - textos pt-BR revisados, sem artigo antes de nomes, linguagem simples,
   mensagens de erro acolhedoras, números/horas falados ("um nove dois");
-- fluxo comum sem jargão técnico (Termux, SSH, token, URL, servidor) e
-  onboarding em ≤5 min;
+- fluxo comum sem jargão técnico (Termux, SSH, token, URL, servidor, IA local)
+  e onboarding em ≤5 min; aviso claro de offline na tela inicial explicando que
+  remédios/TTS/socorro continuam e a conversa remota precisa de internet;
 - testes de UI Compose de acessibilidade, semântica e screenshot/golden
   (opcional) e roteiro de teste manual com leitor de tela; corrigir achados.
 Critério: AC-15 e checklist de acessibilidade do doc 06; relatório de revisão
@@ -391,8 +452,11 @@ de textos anexado.
 ```text
 Prepare o piloto (Android primeiro; iOS na sequência):
 - suíte de integração com Core hospedado fake/real em dry_run, Core legado do
-  A56/Termux, Telegram de teste, gateway fake (OpenAI/OpenGate/HermesGate),
-  localização simulada, contatos fictícios; proibir 192/números reais;
+  A56/Termux, Telegram de teste, gateway/endpoint remoto fake (OpenAI/OpenGate/
+  HermesGate, incluindo endpoint direto configurado no app), modo avião com
+  fila/retry de socorro, localização simulada, contatos fictícios; proibir
+  192/números reais; medir memória/bateria/tamanho e inspecionar APK/IPA para
+  comprovar ausência de OpenCode/Hermes/LLM/modelos/FFI Go;
 - builds: Android assinado (instruções de keystore fora do repo) com
   atualização de APK assinada e/ou Play fechado; configuração iOS/TestFlight/
   Privacy Manifest e camada Swift fina preparadas para a fase de iOS;
@@ -403,6 +467,29 @@ Prepare o piloto (Android primeiro; iOS na sequência):
   Termux no A56), guia rápido para a família;
 - relatório de limitações reais observadas em Android (A56) e iPhone, com
   plano de rollback e evidências de instalação standalone ≤5 min.
-Critério: M6 do doc 09; nenhuma instalação automática em celular de familiar;
-tudo reproduzível e documentado.
+Critério: M6 do doc 09 e AC-18; nenhuma instalação automática em celular de
+familiar; tudo reproduzível e documentado.
+```
+
+## Prompt 15 — Auditoria de app fino, leveza e ausência de IA local (F5/F6)
+
+```text
+Audite o app e o build (Android primeiro; iOS depois) contra QA-16 e o doc 08
+AC-18:
+- inspecione APK/AAB/IPA, dependências Gradle/SPM, strings e processo em tempo
+  de execução: não pode haver OpenCode, Hermes, LLM, pesos/modelos, bibliotecas
+  de inferência (whisper.cpp/sherpa-onnx/openWakeWord/Porcupine/llama.cpp),
+  download de modelo em runtime nem Eva Core Go/FFI;
+- meça memória típica/pico/background, cold start, tamanho, bateria em 24 h e
+  uso de microfone (só durante interação ativa, sem serviço contínuo); compare
+  com NFR-02 e registre evidências no diagnóstico/relatório;
+- valide em modo avião: lembretes/alarmes, TTS nativo, registro de adesão,
+  localização, alerta de bateria/celular parado e socorro com fila/retry/aviso
+  claro continuam; conversa/STT remoto mostra indisponibilidade sem IA local;
+- valide configuração do endpoint remoto de IA pelo pareamento e pelo Modo
+  Cuidador (URL, tipo, modelo, token write-only mascarado, teste de conexão,
+  `allow_sensitive=false` em `:free`, auditoria) e revogação/limpeza em “Sair
+  e apagar”.
+Critério: AC-18.1–18.5 e checklist do doc 07 aprovados com relatório anexado;
+nenhum P0/P1 de memória/bateria/segurança; correções aplicadas.
 ```

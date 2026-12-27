@@ -9,12 +9,15 @@
   UTC `Z` na API; o fuso de exibição é o do aparelho (`America/Bahia` por
   padrão). Guardar `tz_offset` no formato do EVA atual (minutos, positivo =
   oeste de UTC) apenas onde for necessário compatibilidade com JSONs antigos.
-- **Offline-first:** app guarda cópia local; Core é durável e autoritativo
-  para configuração/segredos. Toda entidade sincronizável tem `updated_at` e
-  `version` (incremento monotônico) para resolver conflitos.
+- **Offline-first:** app guarda cópia local; Core/endpoint remoto é durável e
+  autoritativo para configuração/segredos/IA. Toda entidade sincronizável tem
+  `updated_at` e `version` (incremento monotônico) para resolver conflitos.
 - **Minimização:** não guardar áudio bruto além do necessário; transcrição
   completa tem retenção curta; localização tem precisão e finalidade
   registradas; tokens nunca em modelo de negócio (apenas cofre seguro).
+- **Thin client (QA-16):** não existem entidades de modelo/runtime de IA local;
+  o app guarda apenas o **descritor do endpoint remoto de IA** (URL, tipo,
+  modelo, política) e a referência ao segredo no cofre do SO.
 
 ## 2. Entidades
 
@@ -45,7 +48,8 @@
 | `model` / `os_version` / `app_version` | string | diagnóstico |
 | `name` | string | ex.: `A56 da dona Zete` |
 | `role` | enum | `principal` (pessoa cuidada) / `cuidador` |
-| `management_mode` | enum | `hosted` (padrão standalone) / `local` (serviço/embutido avançado) / `legacy_termux` (A56 atual) |
+| `management_mode` | enum | `hosted` (padrão standalone) / `self_hosted` (host remoto da família, acessado por rede) / `legacy_termux` (A56 atual). Nunca `embedded`: o app não embute Core/IA |
+| `ai_endpoint` | `RemoteAiEndpointConfig?` | endpoint remoto de IA efetivo (URL/tipo/modelo; segredo só no cofre) |
 | `enrollment_id` | string? | vínculo criado pelo pareamento QR/código |
 | `push_token` | string? | token FCM/APNs (não logar) |
 | `last_seen_at` | timestamp? | |
@@ -234,7 +238,12 @@ Compatível com `HelpLogEntry` de `help_log.json`:
 `origin`: `voz`, `texto`, `botao`, `teste`. `level`: `recado`, `ajuda`,
 `emergencia`. Status: `iniciado`, `enviado`, `aguardando_resposta`,
 `respondido`, `chamada_atendida`, `fallback_celular`, `falhou`, `duplicado`,
-`cancelado`.
+`cancelado`, `pendente_offline` (gerado localmente sem rede e aguardando fila/
+retry; ao reconectar vira `enviado`/`atrasado` com `sent_at` original).
+Campos adicionais de fila local no app: `delivery_status`
+(`pending`/`sent`/`failed`/`acked`), `attempts`, `next_retry_at`,
+`offline_warned_at`, `queued_at`. O incidente é persistido localmente antes de
+qualquer tentativa de rede; nenhum campo representa IA local.
 
 ### 2.7 `LocationFix` — localização
 
@@ -320,22 +329,52 @@ Tipos: `battery_low`, `battery_critical`, `phone_idle`, `battery_rearmed`.
 - `Message`: `id`, `conversation_id`, `role` (`user`/`assistant`/`system`), `content`, `source` (`text`/`voice`), `created_at`, `meta` (modelo/gateway usado, sem chave), `sanitized_for_voice` (bool).
 - `ChatJob` (para canais com orçamento curto, igual Alexa): `session_id`, `status` (`pending`/`done`/`error`), `request_text`, `reply`, `created_at`, `expires_at` (2 min), `error`.
 
-### 2.11 `GatewayProfile` / `GatewayRoute`
+### 2.11 `GatewayProfile` / `GatewayRoute` e `RemoteAiEndpointConfig`
 
-Representa configuração de LLM no Core (nunca no app):
+**`GatewayProfile` (servidor/Core, nunca modelo local no app):** representa
+configuração de LLM/gateways no Eva Core ou host remoto; o app nunca carrega
+OpenCode/Hermes/LLM.
 
 | Campo | Tipo | Observação |
 |---|---|---|
 | `id` | string | |
 | `kind` | enum | `gateway`, `direct`, `opengate`, `hermesgate` |
-| `base_url` | string | ex.: `http://127.0.0.1:2211` |
+| `base_url` | string | ex.: `http://127.0.0.1:2211` (no host remoto) |
 | `token_secret_ref` | string | referência ao cofre/arquivo, nunca valor na API |
 | `model` / `models_fallback` | string / string[] | ex.: `opencode/big-pickle`, `auto-free`, `deepseek/deepseek-flash` |
-| `headers` | object | ex.: `X-Session-Id`, `X-Auto-Approve` |
+| `headers` | object | ex.: `X-Session-Id`, `X-Auto-Approve` (só sessão confiável; app não envia por padrão) |
 | `timeout_ms` / `total_timeout_ms` | int | |
 | `allow_sensitive` | bool | padrão `false` para `hermesgate`/`:free` |
 | `enabled` | bool | |
 | `priority` | int | ordem de fallback |
+
+**`RemoteAiEndpointConfig` (app — thin client):** configuração do endpoint
+remoto de IA usado pelo aparelho; o segredo fica no Keychain/Keystore e é
+referenciado por `secret_ref`, nunca no banco/log/QR.
+
+| Campo | Tipo | Observação |
+|---|---|---|
+| `id` | string | UUID/local |
+| `device_id` | string | dono no aparelho |
+| `kind` | enum | `eva_core` (padrão) / `openai_compatible` |
+| `provider_hint` | enum? | `gateway`, `opengate`, `hermesgate`, `hosted_backend` (só informativo/UI) |
+| `base_url` | string | ex.: `https://eva.example.app` ou `https://gateway.casa.example`; validada (HTTPS ou Tailnet/privada com aviso) |
+| `model` | string? | modelo preferido (ex.: `auto-free`, `deepseek/deepseek-flash`) |
+| `auth_mode` | enum | `device_token` (Core) / `bearer` (gateway/OpenGate/HermesGate) / `none` (rede privada explícita) |
+| `token_secret_ref` | string | referência no cofre; valor nunca persistido na tabela |
+| `allow_sensitive` | bool | padrão `false` se `hermesgate`/`:free` |
+| `extra_headers` | object? | apenas não sensíveis (ex.: `X-Session-Id`); nunca `X-Auto-Approve` por padrão |
+| `timeout_ms` | int | padrão 20000 (voz 7000–10000) |
+| `source` | enum | `pairing` / `caregiver_remote` / `caregiver_local` |
+| `last_test_at` / `last_test_ok` / `last_error_code` | timestamp/bool/string? | diagnóstico sem segredo |
+| `version` / `updated_at` | int/timestamp | sync/auditoria |
+| `created_by` / `updated_by` | string | `caregiver:<id>` / `system` |
+
+Regras: não há fallback para IA local; endpoint marcado como `:free`/
+`allow_sensitive=false` bloqueia transcrição de saúde/localização (envia só
+perguntas genéricas ou mostra aviso). Trocar endpoint/URL/token é ação
+auditada no Modo Cuidador; `Sair e apagar`/revogação remove o segredo e o
+descritor local.
 
 ### 2.12 `ConsentRecord`
 
@@ -344,7 +383,7 @@ Representa configuração de LLM no Core (nunca no app):
 | `id` | string | |
 | `subject_type` | enum | `titular` (Dona Zete) / `contato` / `cuidador` |
 | `subject_name` | string | |
-| `purpose` | string[] | `lembretes`, `ajuda`, `localizacao_alerta`, `resumo_diario`, `telegram`, `alexa`, `llm` |
+| `purpose` | string[] | `lembretes`, `ajuda`, `localizacao_alerta`, `resumo_diario`, `telegram`, `alexa`, `endpoint_ia_remoto`, `stt_remoto` |
 | `version` | string | versão do texto |
 | `granted_at` | timestamp | |
 | `granted_by` | string | quem registrou |
@@ -412,9 +451,11 @@ cuidadas no mesmo Core hospedado, com isolamento por workspace.
 | `attempts` | int | bloqueia após 5 |
 | `revoked_at` | timestamp? | |
 
-O QR contém apenas endpoint do Core/backend, `pairing_code`/token opaco e
-versão mínima; nunca contém senha, token de bot, chave de LLM ou dados de
-saúde.
+O QR contém apenas endpoint do Core/backend, descritor do endpoint remoto de
+IA (tipo/URL/modelo/auth_mode, sem segredos), `pairing_code`/token opaco e
+versão mínima; nunca contém senha, token de bot, chave de LLM/Bearer ou dados
+de saúde. O token do endpoint direto, se houver, é entregue autenticado no
+pareamento ou configurado pelo cuidador e guardado no cofre do aparelho.
 
 **SupportSession (suporte técnico remoto opcional):**
 
@@ -442,15 +483,27 @@ autorização explícita e fora do caminho do usuário comum.
   `location_fixes`, `device_alert_config`, `device_alert_events`,
   `daily_summaries`, `conversations`, `messages`, `outbox`, `consents`,
   `audit_log`, `caregiver_session_meta` (só metadados; tokens no cofre),
-  `update_state`, `support_session_cache`, `kv_meta` (versões/etags).
-- **Modo de gestão local:** `management_mode` (`hosted`, `local`,
-  `legacy_termux`) e `core_url` descoberto no pareamento ficam em
-  `kv_meta`/config cifrada; o usuário comum nunca digita URL ou token.
+  `update_state`, `support_session_cache`, `ai_endpoint_config` (descritor sem
+  segredo; tokens no Keychain/Keystore), `kv_meta` (versões/etags).
+- **Sem dados de IA local:** não há tabela/arquivo de modelo, pesos,
+  vocabulário, embeddings, índice vetorial ou cache de inferência no aparelho;
+  apenas histórico de mensagens/respostas dentro da retenção e `outbox`.
+- **Modo de gestão local:** `management_mode` (`hosted`, `self_hosted`,
+  `legacy_termux`), `core_url` e o descritor do endpoint remoto de IA
+  descobertos no pareamento ficam em `kv_meta`/config cifrada; o usuário comum
+  nunca digita URL ou token (o cuidador pode configurar endpoint remoto de IA
+  no Modo Cuidador).
+- **Fila offline:** `outbox` guarda eventos de cuidado (incidente de ajuda,
+  localização, log de adesão, evento de aparelho, resumo) com payload cifrado,
+  `attempts`, `next_attempt_at` e `Idempotency-Key`; limite de tamanho e
+  expurgo de itens antigos com marcação `atrasado`, sem reenvio como novo.
 - **Arquivos temporários:** áudio gravado em diretório temporário privado,
-  apagado após envio/transcrição ou em até 24 h; nunca em pasta pública.
+  apagado após envio/transcrição ou em até 24 h; nunca em pasta pública e nunca
+  acumulado em fila grande (limite de tamanho/expurgo).
 - **Backup:** excluir dados sensíveis de backup automático não criptografado
   (`NSURLIsExcludedFromBackupKey`/`android:allowBackup=false` ou regras de
-  exclusão); exportação só manual e autenticada.
+  exclusão); exportação só manual e autenticada; token de endpoint direto nunca
+  vai para backup não criptografado.
 
 ## 4. Armazenamento no Eva Core
 
@@ -458,10 +511,12 @@ autorização explícita e fora do caminho do usuário comum.
 
 No **modo standalone padrão (Core hospedado)**, a fonte de verdade é o banco
 relacional do operador, particionado por `workspace_id`/`profile_id` (contas,
-cuidadores, dispositivos, pareamento, suporte, auditoria, retenção) com
-segredos em cofre/arquivo `0600` e isolamento entre famílias. Os arquivos
-abaixo continuam sendo lidos/gravados no **modo legado/Termux** (A56 atual) e
-no **modo local/avançado**, para não quebrar o EVA em Termux/Web:
+cuidadores, dispositivos, pareamento, suporte, auditoria, retenção,
+configuração de gateways/endpoint de IA) com segredos em cofre/arquivo `0600` e
+isolamento entre famílias. Os arquivos abaixo continuam sendo lidos/gravados no
+**modo legado/Termux** (A56 atual) e no **modo auto-hospedado remoto**, para
+não quebrar o EVA em Termux/Web. Nenhum desses arquivos/segredos de servidor é
+copiado para o app:
 
 | Arquivo | Uso | Migração/nota |
 |---|---|---|
@@ -474,6 +529,7 @@ no **modo local/avançado**, para não quebrar o EVA em Termux/Web:
 | `~/.eva/telegram.json` | token + `allowed_users` | nunca expor token completo |
 | `~/.eva/matrix.json` | opcional Matrix | manter |
 | `~/.eva/alexa/memory.md` | persona/memória da mãe | única fonte de persona |
+| `~/.opengate/config.json` / `~/.hermesgate/config.json` | gateways no host remoto | nunca vão para o app; endpoint direto configurado no Modo Cuidador usa apenas URL/token no cofre |
 
 ### 4.2 Modelo relacional recomendado no Core (SQLite/Postgres)
 
@@ -482,7 +538,7 @@ pequeno/legado, Postgres no Core hospedado multiusuário) com tabelas
 espelhando as entidades acima — incluindo `workspaces`, `caregiver_accounts`,
 `caregiver_memberships`, `pairing_codes` e `support_sessions` — e
 **adaptadores de compatibilidade** que leem/escrevem os JSONs existentes no
-modo local/legado. Regras:
+modo auto-hospedado remoto/legado. Regras:
 
 1. Toda escrita via API Mobile v1 atualiza o banco e os arquivos de
    compatibilidade na mesma transação lógica (ou job idempotente de outbox).
@@ -492,7 +548,10 @@ modo local/legado. Regras:
 4. Segredos (`telegram_token`, `alexa_token`, `llm_api_key`, tokens OpenGate/
    HermesGate, `recipient_phone` etc.) ficam em arquivos 0600 ou variáveis de
    ambiente/cofre; a API retorna apenas metadados (`configured: true`,
-   `masked: "123456:••••ABC4"`).
+   `masked: "123456:••••ABC4"`). Quando o cuidador configurar um endpoint
+   remoto de IA direto no aparelho, o token desse endpoint é um segredo de
+   dispositivo no Keychain/Keystore (referenciado por `token_secret_ref`), nunca
+   incluído em exportação, log, QR ou banco de negócio.
 
 ## 5. Retenção e expurgo (proposta)
 

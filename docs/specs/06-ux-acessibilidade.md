@@ -23,6 +23,11 @@
 9. **Cuidador também simples:** configurar e acompanhar remotamente é entrar
    na conta do cuidador ou parear por QR/código — sem VPN, Tailscale ou SSH;
    essas opções só existem em “Avançado/Legado” para suporte técnico.
+10. **App leve, IA remota:** o app não instala OpenCode/Hermes/modelo local;
+    conversa e transcrição remota dependem de rede/endpoint configurado. Sem
+    rede, a UX deixa claro o que continua funcionando (remédios, TTS local,
+    socorro/ligação/SMS, registro, localização, alertas de aparelho) e o que
+    não funciona (conversa livre/IA remota).
 
 ## 2. Dois modos de uso
 
@@ -30,7 +35,8 @@
 
 - Tela inicial com fundo claro de alto contraste, letras grandes, 4 áreas:
   1. **Falar com a Eva** (botão gigante com microfone e rótulo “Falar com a
-     Eva”; no Android também pode dizer “Oi Eva”).
+     Eva”; captura sob demanda, sem escuta contínua/modelo local; no Android
+     pode haver atalho do assistente do sistema “Oi Eva”).
   2. **Preciso de ajuda** (cartão amarelo/laranja, botão grande; abre opções
      “Me ajuda” e “Socorro”).
   3. **Lembretes de hoje** (lista simples com horário e próximo remédio; sem
@@ -46,9 +52,10 @@
 
 - PIN de 4–6 dígitos ou biometria; bloqueio após 2 min de inatividade.
 - Abas com rótulos claros e ícones:
-  - **Início/Diagnóstico:** status do aparelho, permissões, bateria, Core
-    conectado, gateway ativo, Alexa/Telegram configurados, última sync,
-    botões de teste seguro.
+  - **Início/Diagnóstico:** status do aparelho, permissões, bateria, memória,
+    Core conectado, endpoint remoto de IA ativo (tipo/URL/modelo/status),
+    Alexa/Telegram configurados, última sync, fila offline, confirmação de que
+    não há IA local, botões de teste seguro.
   - **Remédios:** lista de lembretes, editar horário/texto/janela, ligar/desligar
     todos (`/lembretes-off/on`), aplicar rotina da mãe, ver histórico (sem
     “já tomei” obrigatório), botão “Testar lembrete (sem falar?/só notificação)”
@@ -57,8 +64,13 @@
     recebe resumo), adicionar/remover com confirmação e teste `dry_run`.
   - **Canais:** Telegram (status, usuário do bot, testar conexão, token
     mascarado), Alexa (status, memória configurada, testar), Matrix opcional.
-  - **Inteligência:** gateway/modelo, OpenGate/HermesGate (URL, status, testar
-    conexão), cadeia de fallback, aviso de privacidade de modelos `:free`.
+  - **Endpoint remoto de IA:** tipo (`Eva Core` padrão ou `OpenAI-compatível`),
+    URL base, modelo, autenticação/token write-only mascarado, testar conexão,
+    status/latência, cadeia de fallback quando via Core, aviso de privacidade
+    de modelos `:free`/dados sensíveis; texto explícito “A IA roda fora deste
+    celular; nada de OpenCode/Hermes/modelo local é instalado aqui”. URL e
+    token são configurados somente aqui (ou recebidos no pareamento), nunca
+    exibidos no Modo Dona Zete.
   - **Localização:** última localização conhecida (fonte, precisão, horário,
     mapa), histórico, pedir agora, permissões.
   - **Alertas do aparelho:** bateria e celular parado (limiares, horários,
@@ -73,9 +85,11 @@
     “Atualizar agora”, histórico de migração.
   - **Suporte:** “Preciso de ajuda”, exportar diagnóstico sem PII, código de
     suporte, iniciar/encerrar sessão de suporte temporária.
-  - **Avançado (oculto por padrão):** conectar a um Eva Core local/legado
-    (A56/Termux) via QR/endpoint; Tailscale/SSH apenas como orientação de
-    suporte avançado, nunca requisito.
+  - **Avançado (oculto por padrão):** conectar a um Eva Core remoto
+    auto-hospedado/legado (host da família ou A56/Termux) via QR/endpoint;
+    configurar endpoint remoto direto (gateway/OpenGate/HermesGate) com URL e
+    token; Tailscale/SSH apenas como orientação de suporte avançado, nunca
+    requisito e nunca instalando IA/runtime no celular.
   - **Sobre:** versão do app/Core, licenças, suporte, privacidade.
 
 ### 2.3 Modo Cuidador remoto (aparelho do cuidador / portal)
@@ -85,8 +99,10 @@
   mais pessoas cuidadas e aparelhos pareados.
 - A interface remota usa os mesmos cartões grandes e linguagem simples do
   Modo Cuidador, porém sem controles de dispositivo da pessoa cuidada
-  (bateria/telefone/SMS/wake word) e com indicador claro de “aparelho online/
-  última sincronização”.
+  (bateria/telefone/SMS/voz local) e com indicador claro de “aparelho online/
+  última sincronização”. Pode configurar o endpoint remoto de IA (URL, modelo,
+  token write-only, testar conexão), sem instalar nada no aparelho da pessoa
+  cuidada.
 - Para parear o aparelho da pessoa cuidada: tocar em “Adicionar aparelho”,
   mostrar QR grande e código de 6 dígitos; o outro aparelho lê o QR ou digita
   o código. O cuidador nunca digita IP, URL, token ou comando.
@@ -115,28 +131,35 @@ disponível — Atualizar agora” (≤ 2 toques).
    pessoa cuidada (nome/tratamento, cidade, lado de audição).
 4. Configurar rotina de remédios (ou usar rotina pronta), contatos na ordem
    Evandro → Ana Paula → Amanda (podem ficar `pending`) e canais opcionais
-   (Telegram/Alexa). O backend é provisionado automaticamente, sem etapa de
-   servidor para o usuário.
+   (Telegram/Alexa). O backend e o endpoint padrão de IA são provisionados
+   automaticamente, sem etapa de servidor para o usuário; opcionalmente, em
+   “Endpoint remoto de IA”, escolher/trocar URL, tipo (Eva Core/gateway/
+   OpenGate/HermesGate), modelo e token (write-only) e testar conexão. Nada é
+   instalado no celular.
 5. Tocar em **“Adicionar aparelho”**: o app mostra QR grande + código de 6
    dígitos (10 min, uso único). Escanear no aparelho da pessoa cuidada **ou**
-   digitar o código lá.
+   digitar o código lá; o QR leva o endpoint do Core e o descritor do endpoint
+   remoto de IA (sem segredos).
 
 **Fluxo B — no aparelho da pessoa cuidada (instalação simples):**
 
 1. Abrir a Eva; escolher **“Vou usar a Eva”** (ou “Escanear QR do cuidador”).
 2. Escanear o QR do cuidador ou digitar o código de 6 dígitos. O app mostra
-   “Conectado! Encontrei o perfil da Dona Zete” e carrega configuração; nunca
-   pede URL/token.
+   “Conectado! Encontrei o perfil da Dona Zete” e carrega configuração,
+   incluindo o endpoint remoto de IA; nunca pede URL/token ao usuário comum.
 3. Revisar permissões **uma a uma**, com cartões explicando **para que serve**,
    o que muda se negar e botão “Permitir” / “Agora não”:
    - Notificações (lembretes e alertas) — obrigatório para lembrar.
-   - Microfone (falar com a Eva) — opcional.
+   - Microfone (falar com a Eva só quando você tocar no botão) — opcional;
+     sem escuta contínua.
    - Localização (pedir /loc e alertas) — recomendado.
    - Telefone (ligar para contatos na emergência) — recomendado.
    - SMS (aviso sem internet) — opcional (Android).
    - Contatos (nomes/números dos contatos) — opcional.
    - Bateria/atividade (alertas de aparelho) — recomendado.
    - Alarmes exatos/ignorar otimização de bateria — Android, recomendado.
+   - Rede/endpoint remoto de IA — explicar que a conversa precisa de internet
+     e que o celular não instala IA; o teste de conexão fica no Modo Cuidador.
 4. Confirmar rotina de remédios carregada (mostrar 5 horários: 06h, 08h,
    12h, 14h, 20h; explicar que 21h/22h não tocam por regra do EVA).
 5. Confirmar contatos na ordem Evandro → Ana Paula → Amanda (números mascarados
@@ -149,9 +172,10 @@ disponível — Atualizar agora” (≤ 2 toques).
 **Fluxo C — configuração remota depois:**
 
 - O cuidador abre a Eva no próprio aparelho, entra na conta e altera remédios,
-  contatos, canais ou alertas; a mudança sincroniza em segundos no aparelho da
-  pessoa cuidada (indicador “Sincronizado”/“Vai sincronizar quando tiver
-  internet”).
+  contatos, canais, alertas ou o **endpoint remoto de IA** (URL, modelo,
+  token write-only, testar conexão); a mudança sincroniza em segundos no
+  aparelho da pessoa cuidada (indicador “Sincronizado”/“Vai sincronizar quando
+  tiver internet”).
 - Se precisar de ajuda técnica, toca em “Preciso de ajuda → Exportar
   diagnóstico” ou autoriza uma sessão de suporte temporária (30 min,
   revogável). Tailscale/SSH só aparecem em “Avançado/Legado”, nunca no fluxo
@@ -179,15 +203,19 @@ continua igual; nenhum usuário comum passa por aqui.
 
 ### 3.3 Socorro/ajuda por voz
 
-1. “Oi Eva” → bipe curto; tela escurece/fica em modo escuta com indicador
-   grande “Estou ouvindo…”.
-2. Fala reconhecida → se emergência/ajuda, mostrar cartão grande vermelho/
-   laranja com o nível e a transcrição (para o cuidador/registro) e falar a
-   resposta calma.
+1. Botão “Falar com a Eva” (ou atalho/assistente do sistema “Oi Eva”) → bipe
+   curto; tela escurece/fica em modo escuta com indicador grande “Estou
+   ouvindo…”; microfone só ativo durante a escuta.
+2. Fala reconhecida (STT do sistema ou endpoint remoto) → se emergência/ajuda,
+   mostrar cartão grande vermelho/laranja com o nível e a transcrição (para o
+   cuidador/registro) e falar a resposta calma com TTS nativo.
 3. Emergência envia imediatamente; Ajuda envia e aguarda 5 min por resposta
-   do Júnior.
+   do Júnior. Sem rede: mostrar “Sem internet — avisando por SMS e ligação;
+   vou tentar de novo quando a internet voltar”, manter o pedido na fila e
+   tentar SMS/ligações.
 4. Mostrar discretamente “Avisando sua família…” e, quando o Júnior responder,
-   tocar bipe e falar “Recado do Júnior: …”.
+   tocar bipe e falar “Recado do Júnior: …”. Se estiver offline, avisar que o
+   recado remoto não chega agora, sem prometer o que não pode cumprir.
 5. Botões grandes para o cuidador/usuária: “Cancelar pedido” (confirmação
    simples) e “Ligar 192” (abre discador do sistema, sempre com confirmação
    do SO).
@@ -258,7 +286,9 @@ continua igual; nenhum usuário comum passa por aqui.
 | Recado do Júnior | “Recado do Júnior: {texto}” |
 | Bateria acabando | “Dona Zete, a bateria do celular está acabando. Por favor, coloque o celular para carregar.” |
 | STT não entendeu | “Desculpe, não entendi. Pode falar de novo?” |
-| Gateway indisponível | “Desculpe, não consegui responder agora. Pode tentar de novo daqui a pouco.” |
+| Endpoint remoto de IA indisponível | “Desculpe, não consegui responder agora. Pode tentar de novo daqui a pouco.” |
+| Sem internet (conversa) | “Estou sem internet agora. Os remédios e o socorro continuam funcionando. Para conversar com a Eva, tente quando a internet voltar.” |
+| Socorro/ajuda offline | “Vou avisar sua família assim que a internet voltar. Enquanto isso, estou ligando e mandando mensagem.” |
 | Sem canal de alerta | “Não consegui avisar seu filho. Ligue para ele.” |
 | Localização falhou | “Não consegui ver onde a senhora está agora. Ligue para o seu filho.” |
 
@@ -323,6 +353,12 @@ existentes em `scripts/lembretes-mae.sh`, `internal/server/help.go` e
       por usuário comum, sem terminal/SSH/scripts/URL/token.
 - [ ] Modo Cuidador remoto autenticado funciona de outro aparelho por HTTPS
       comum, sem VPN/Tailscale/SSH.
+- [ ] Modo Cuidador mostra endpoint remoto de IA (tipo/URL/modelo/status) e
+      teste de conexão, com token mascarado; nenhuma tela sugere instalar IA/
+      OpenCode/Hermes/modelo local no celular.
+- [ ] Em modo avião, a tela inicial mostra aviso claro de offline e mantém
+      remédios, TTS nativo, socorro/ligação/SMS, localização e alertas
+      funcionando; “Falar com a Eva” explica que a conversa precisa de rede.
 
 ## 6. Design tokens sugeridos
 
@@ -346,13 +382,17 @@ existentes em `scripts/lembretes-mae.sh`, `internal/server/help.go` e
   Peça ajuda ao seu filho.” (no modo Dona Zete) / explicação técnica no modo
   Cuidador com botão “Abrir configurações”.
 - **Sem internet:** “Estou sem internet agora. Os remédios e o socorro
-  continuam funcionando.” (não assustar).
+  continuam funcionando.” (não assustar; ao tocar em “Falar com a Eva”,
+  explicar que a conversa com a IA precisa de internet e que não há IA no
+  aparelho).
 - **Sincronização/servidor offline:** “Estou sem conexão com a Eva agora. Os
   remédios e o socorro continuam funcionando.” O estado fica visível no
   diagnóstico do cuidador; no modo comum não usar termos como “Core”,
   “gateway” ou “variável de ambiente”.
-- **Gateway offline:** “Não consegui pensar nisso agora, tente daqui a
-  pouco.” Nunca chamar ajuda/socorro de “erro de gateway”.
+- **Endpoint remoto de IA offline:** “Não consegui pensar nisso agora, tente
+  daqui a pouco.” No Modo Cuidador: “Endpoint remoto de IA indisponível —
+  verifique internet, URL e autenticação”; nunca chamar ajuda/socorro de “erro
+  de gateway” e nunca oferecer “baixar modelo para usar offline”.
 - **Atualização disponível (APK sideload):** “Nova versão da Eva disponível.
   Toque em Atualizar agora para continuar tudo funcionando.” A atualização
   mantém lembretes, contatos e consentimentos.
@@ -373,9 +413,9 @@ as diferenças de sistema abaixo ficam na camada fina de plataforma.
 
 | Situação | Android | iOS |
 |---|---|---|
-| Abrir escuta | Botão grande “Falar com a Eva” + wake word “Oi Eva” (serviço em primeiro plano com notificação persistente) | Botão grande + atalho Siri/App Intents + Live Activity/Widget opcional; explicar que escuta contínua não é possível |
+| Abrir escuta | Botão grande “Falar com a Eva” (captura sob demanda, sem serviço contínuo de microfone nem modelo local) + atalho/assistente do sistema “Oi Eva” opcional | Botão grande + atalho Siri/App Intents + Live Activity/Widget opcional; explicar que escuta contínua não é possível |
 | Notificação de remédio | Canal “Remédios” com prioridade alta, som/vibração, ações “Ouvir de novo”/“Parar voz” | Notificação local agendada com som, ações interativas; sem botão de confirmação de tomada |
 | Emergência | Ligações automáticas em sequência; SMS fallback automático se permitido | Tela de chamada do sistema com confirmação; sequência assistida com botões grandes e fala; SMS abre compositor |
 | Permissões | Guiar para configurações do sistema com botões diretos (alarmes exatos, otimização de bateria) | Guiar para Ajustes; solicitar “Sempre” em localização só com explicação |
 | Volume | Subir stream de música para 80% ao chamar | Ajustar volume relativo da fala + orientar volume do aparelho |
-| Diagnóstico | Mostrar serviço em primeiro plano, permissões e otimização de bateria | Mostrar background refresh, permissões, limitações do iOS explicitamente |
+| Diagnóstico | Mostrar permissões, otimização de bateria, memória, endpoint remoto de IA e status da fila offline | Mostrar background refresh, permissões, limitações do iOS explicitamente, memória e endpoint remoto de IA |

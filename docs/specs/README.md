@@ -19,6 +19,18 @@ APK, com onboarding guiado, pareamento por QR/código do cuidador e atualizaçã
 automática. O Termux permanece apenas como **modo legado/avançado** para o A56
 atual da mãe e para suporte técnico remoto.
 
+**Direção decidida (QA-16 — app fino / thin client, sem IA local):** o dono
+decidiu **não instalar OpenCode, Hermes nem modelo/IA local no celular**
+(rodar os dois no aparelho consumia muita memória). O app é um **cliente leve
+de cuidado**: mantém local e determinístico o que precisa funcionar sem rede
+(lembretes/alarmes de remédio, TTS nativo quando possível, registro de adesão,
+localização, alerta de bateria/celular parado e socorro com fila/retry) e
+chama um **endpoint remoto de IA configurável** (Eva Core hospedado ou
+auto-hospedado, gateway OpenAI-compatível, OpenGate ou HermesGate) com URL,
+autenticação/pareamento e configuração pelo Modo Cuidador. Nenhum runtime de
+OpenCode, Hermes, LLM ou modelo local é embutido, baixado ou executado no
+aparelho.
+
 A Eva Mobile deve ser capaz de:
 
 - acompanhar a **Dona Zete** (87 anos, Salvador, pós-AVC, ouve menos do lado
@@ -26,7 +38,8 @@ A Eva Mobile deve ser capaz de:
 - lembrar os **remédios** nos horários certos, **sem perguntar “já tomei?”**,
   sem reenvio e sem confirmação obrigatória;
 - enviar **resumo diário às 21h30** para a família;
-- atender comandos de **voz/wake word** e **TTS**;
+- atender comandos de **voz sob demanda** (com atalho/assistente do sistema
+  opcional) e **TTS nativo**;
 - responder **/loc** e compartilhar **localização GPS** (sob demanda e em
   alertas);
 - acionar **pedido de socorro** com classificação determinística, resposta
@@ -34,8 +47,9 @@ A Eva Mobile deve ser capaz de:
   aparelho, localização) e **ligações em sequência para Evandro, Ana Paula e
   Amanda**;
 - avisar sobre **bateria baixa/crítica** e **celular parado** durante o dia;
-- integrar-se ao **Telegram**, à **Alexa** (skill existente) e aos gateways
-  **OpenGate**, **HermesGate** e gateway OpenAI-compatível;
+- integrar-se ao **Telegram**, à **Alexa** (skill existente) e a um
+  **endpoint remoto de IA** configurável (**Eva Core**, gateway
+  OpenAI-compatível, **OpenGate** ou **HermesGate**), sem IA local no celular;
 - respeitar **privacidade, consentimento e LGPD**, além das políticas das
   lojas de aplicativos.
 
@@ -57,8 +71,8 @@ relevantes:
 | PR #17 `feat/alerta-socorro` | Classificação emergência/ajuda/recado, frases e tolerância fonética a “socorro”, resposta calma, localização no alerta, cooldown 60 s, ligações em sequência, leitura de chamada por `termux-call-log` |
 | `integ/a56-socorro` | Integração verificada no A56 de todas as features acima |
 | `scripts/lembretes-mae.sh` e memória da mãe | Rotina de remédios, janela de 5 dias de Prednisona/Labirin, corte às 21h, textos exatos |
-| `opengate` (`/home/s932743005/p/opengate`) | Proxy OpenAI-compatível sobre `opencode`, `/v1/models`, `/v1/chat/completions`, headers `X-Session-Id`, `X-Auto-Approve`, Bearer token, fallback de modelos |
-| `hermesgate` (`/home/s932743005/p/hermesgate`) | Proxy OpenAI-compatível sobre `hermes`, modelos `:free`, `auto-free`, `/healthz`, SSE em bloco único, Bearer token |
+| `opengate` (`/home/s932743005/p/opengate`) | Proxy OpenAI-compatível sobre `opencode` (roda no host/remoto, nunca no celular), `/v1/models`, `/v1/chat/completions`, headers `X-Session-Id`, `X-Auto-Approve`, Bearer token, fallback de modelos |
+| `hermesgate` (`/home/s932743005/p/hermesgate`) | Proxy OpenAI-compatível sobre `hermes` (roda no host/remoto, nunca no celular), modelos `:free`, `auto-free`, `/healthz`, SSE em bloco único, Bearer token |
 
 ## 3. Documentos
 
@@ -82,14 +96,15 @@ perguntas abertas da seção 5.
 
 | Tema | Decisão proposta |
 |---|---|
-| Stack | **Kotlin Multiplatform + Compose Multiplatform** compartilhando UI e domínio em Kotlin; **Android nativo em Kotlin** (alvo primeiro) e **camada fina em Swift** no iOS (chamadas/SMS, segundo plano, notificações, TTS, GPS, wake word). **Flutter não é obrigatório**; trade-offs registrados no doc 03. Núcleo local determinístico em Kotlin/nativo embutido no app; Eva Core permanece em Go |
-| Backend | **Eva Core (Go)** como cérebro/servidor confiável, expondo a **API Mobile v1 autenticada**. Para usuários comuns roda **hospedado** (serviço gerenciado, provisionado pelo onboarding, sem administração de servidor); também pode ser embutido/serviço local em modo avançado ou legado. O app nunca guarda chaves de LLM, token do bot Telegram ou token da skill Alexa |
-| Onde o Eva Core roda | **Padrão (usuário comum):** hospedado/gerenciado, acessado por HTTPS; o QR de pareamento já traz o endpoint, sem digitar URL/token. **Avançado/legado:** host da família (Docker/local) ou A56 com Termux atual, via HTTPS/Tailscale. O app conecta por saída (cliente), inclusive no iOS |
+| Stack | **Kotlin Multiplatform + Compose Multiplatform** compartilhando UI e domínio em Kotlin; **Android nativo em Kotlin** (alvo primeiro) e **camada fina em Swift** no iOS (chamadas/SMS, segundo plano, notificações, TTS, GPS, helper de voz do sistema). **Flutter não é obrigatório**; trade-offs registrados no doc 03. Núcleo local determinístico em Kotlin/nativo embutido no app (sem IA); Eva Core permanece em Go e roda fora do celular |
+| Backend e IA | **Thin client:** o app é leve e não contém OpenCode, Hermes, LLM, modelo local nem runtime de IA. Conversa/STT usam um **endpoint remoto de IA configurável**: Eva Core (Go) hospedado ou auto-hospedado expondo a **API Mobile v1 autenticada**, ou gateway OpenAI-compatível/OpenGate/HermesGate configurado no Modo Cuidador. O app nunca guarda chaves de provedor de LLM embutidas, token do bot Telegram ou token da skill Alexa; quando o endpoint for direto/OpenGate/HermesGate, o token de acesso fica apenas no cofre seguro do aparelho |
+| Onde o Eva Core roda | **Padrão (usuário comum):** hospedado/gerenciado, acessado por HTTPS; o QR de pareamento já traz o endpoint e a configuração de IA, sem digitar URL/token. **Avançado/legado:** host da família/Docker acessado remotamente por HTTPS/Tailscale (nunca embutido no celular) ou A56 com Termux atual. O app conecta por saída (cliente), inclusive no iOS |
 | Instalação e uso | **Sem Termux, terminal, scripts ou SSH** no caminho do usuário comum: loja (Google Play/App Store) ou APK assinado; onboarding guiado em pt-BR; pareamento por QR/código de 6 dígitos gerado pelo cuidador; permissões explicadas uma a uma; **atualização automática** |
 | Modo legado/Termux | Apenas para o A56 atual da Dona Zete (e quem optar explicitamente) e para suporte técnico remoto; não é requisito para instalar, usar, parear ou atualizar o app |
 | Cuidador e configuração remota | **Modo Cuidador autenticado** (conta do cuidador com login/OTP, papéis e sessões revogáveis) e sincronização segura pelo backend/pareamento; o cuidador pode configurar e acompanhar de outro aparelho sem VPN. Tailscale/SSH ficam só como opção avançada de suporte |
 | Atualizações | Loja (automática) ou verificador de atualização para APK assinado, com migração local transacional e aviso no Modo Cuidador; nunca atualização dinâmica de código |
-| Offline | Funções críticas (lembretes, classificação de socorro, TTS, notificações, registro local) funcionam **offline-first** no núcleo embutido do app; LLM/Telegram/sync dependem de rede/backend e têm fila/idempotência |
+| Offline | Funções críticas (lembretes/alarmes, classificação determinística de socorro, TTS nativo quando disponível, notificações, registro de adesão, localização, alerta de bateria/celular parado, fila/retry) funcionam **offline-first** no núcleo determinístico do app; conversa/IA remota, STT remoto, Telegram e sync dependem de rede/endpoint e têm mensagens claras + fila/idempotência. Nada de IA local é usado como fallback |
+| Leveza | App fino sem IA embutida: sem OpenCode/Hermes/modelo local/Go via FFI; metas de memória, bateria e tamanho no doc 02 (NFR-02); STT/TTS sem modelos baixados no aparelho |
 | Classificador de ajuda | Regras determinísticas portadas de `internal/help/classify.go` para Kotlin comum, com os mesmos vetores de teste; o LLM nunca decide emergência |
 | Contatos de socorro | Ordem padrão: **Evandro → Ana Paula → Amanda**, configuráveis no modo Cuidador; números reais ficam fora do repositório |
 | Remédios | Fonte da rotina atual (`scripts/lembretes-mae.sh`), lembrete único sem confirmação, sem “já tomei”, corte às 21:00 para lembretes de remédio |
@@ -108,7 +123,8 @@ marca o ponto para confirmação. Responder antes da fase indicada evita retraba
 
 | # | Pergunta | Default da spec | Fase que precisa da resposta |
 |---|---|---|---|
-| QA-01 | O app substitui o Termux no Android ou convive com ele? Em qual aparelho/servidor roda o Eva Core? | **Decidida pelo dono:** para usuários comuns a Eva é um app **standalone** sem Termux, terminal, scripts ou SSH; Core hospedado por padrão (ou embutido/serviço local em modo avançado). Termux fica apenas como modo legado/avançado no A56 atual e suporte técnico remoto | Resolvida (docs 01–10) |
+| QA-01 | O app substitui o Termux no Android ou convive com ele? Em qual aparelho/servidor roda o Eva Core? | **Decidida pelo dono:** para usuários comuns a Eva é um app **standalone** sem Termux, terminal, scripts ou SSH; Core hospedado por padrão (ou host da família remoto em modo avançado; nunca embutido no celular). Termux fica apenas como modo legado/avançado no A56 atual e suporte técnico remoto | Resolvida (docs 01–10) |
+| QA-16 | O OpenCode/Hermes/modelo de IA roda no celular ou remoto? | **Decidida pelo dono:** **não** instalar OpenCode, Hermes nem modelo/IA local no celular (consumo alto de memória). App **fino/thin client**, leve, sem runtime de IA; chama endpoint remoto de IA configurável (Eva Core hospedado/auto-hospedado, gateway OpenAI-compatível, OpenGate/HermesGate) com URL, autenticação/pareamento e configuração pelo Modo Cuidador. Funções de cuidado locais e determinísticas permanecem no aparelho | Resolvida (docs 01–10) |
 | QA-02 | Quais são os números reais de Evandro, Ana Paula e Amanda (com DDD/país) e quais estão confirmados (`pending`)? | Ordem Evandro → Ana Paula → Amanda; números só em configuração local do Cuidador | F2/F4 |
 | QA-03 | Qual é a data de início da janela de 5 dias de Prednisona e Labirin? O script usa `2026-12-21`. | Data configurável; default inicial `2026-12-21` | F2 |
 | QA-04 | Quem recebe o resumo diário das 21h30, por qual canal e com qual conteúdo? Deve ser falado no celular? | Telegram para o primeiro `allowed_users` + registro no app (modo Cuidador); sem fala às 21h30 | F2 |
@@ -118,7 +134,7 @@ marca o ponto para confirmação. Responder antes da fase indicada evita retraba
 | QA-08 | Podemos usar HermesGate (`:free`) com transcrições/localização/dados de saúde? | **Não** por padrão: dados sensíveis só em gateway/modelo aprovado; HermesGate apenas para perguntas genéricas se o dono autorizar | F3 |
 | QA-09 | Quem é o controlador dos dados na LGPD, qual o texto do consentimento e qual o prazo de retenção de logs/localização/áudio? | Controlador: família/dono; consentimento registrado no app; retenção padrão 90 dias para localização e 30 dias para recortes de áudio, logs de ajuda 300 entradas | F5/F7 |
 | QA-10 | O app deve suportar só a Dona Zete ou múltiplos perfis/cuidadores? | MVP com um perfil principal (Dona Zete) e até 3 cuidadores autorizados | F1/F6 |
-| QA-11 | Preferência de voz TTS: voz nativa do aparelho ou voz Piper/Supertonic via backend? | Nativa pt-BR para offline; opcional baixar/streamar Piper para consistência | F2/F3 |
+| QA-11 | Preferência de voz TTS: voz nativa do aparelho ou voz Piper/Supertonic via backend? | Nativa pt-BR para offline; opcional Piper/Supertonic em streaming pelo endpoint remoto (nunca baixar/embutir modelo no celular) | F2/F3 |
 | QA-12 | Quem pode editar remédios/horários e de onde vem a fonte da verdade (app ou planilha)? | Edição no modo Cuidador; planilha vira carga inicial/importação | F2 |
 | QA-13 | O alerta de “celular parado” deve usar atividade física/última interação em vez de acelerômetro bruto? A bateria do iPhone permite coleta em segundo plano? | Usar detecção de atividade/último desbloqueio quando disponível; acelerômetro bruto só no Android se necessário; nunca para queda | F6 |
 | QA-14 | Podemos solicitar à Apple a entitlement de Critical Alerts e usar notificações de alarme no Android? | Não solicitar no MVP; usar notificação de alta prioridade + som + TTS em primeiro plano/foreground service | F6 |
@@ -127,12 +143,21 @@ marca o ponto para confirmação. Responder antes da fase indicada evita retraba
 ## 6. Glossário
 
 - **Eva Core:** servidor Go existente (ou evolução dele) que concentra agente,
-  Telegram, Alexa, configuração e sincronização. Pode rodar **hospedado**
-  (padrão para usuários comuns), como serviço local embutido/avançado ou no
-  modo legado/Termux do A56.
-- **Eva Mobile:** novo aplicativo **Kotlin Multiplatform + Compose Multiplatform** (Android nativo em Kotlin primeiro; camada fina em Swift no iOS depois) especificado aqui.
+  Telegram, Alexa, configuração, sincronização e roteamento de IA. Roda sempre
+  **fora do celular**: **hospedado** (padrão para usuários comuns),
+  auto-hospedado no host da família (acessado por HTTPS/Tailscale) ou no modo
+  legado/Termux do A56.
+- **Eva Mobile:** novo aplicativo **Kotlin Multiplatform + Compose Multiplatform** (Android nativo em Kotlin primeiro; camada fina em Swift no iOS depois) especificado aqui, no modelo **thin client** (cliente fino sem IA local).
 - **Eva Standalone:** instalação e uso padrão do app, sem Termux, terminal,
-  scripts ou SSH; inclui núcleo local determinístico embutido.
+  scripts ou SSH; inclui núcleo local determinístico embutido (sem OpenCode,
+  Hermes, LLM ou runtime de IA).
+- **Endpoint remoto de IA:** serviço externo ao aparelho que executa o agente
+  conversacional/STT — Eva Core hospedado/auto-hospedado ou gateway
+  OpenAI-compatível/OpenGate/HermesGate — configurado por URL, autenticação e
+  modo Cuidador.
+- **Thin client / app fino:** arquitetura em que o celular só faz cuidado local
+  determinístico, captura de voz/localização e chamadas HTTP autenticadas ao
+  endpoint remoto; nenhum runtime de IA ou servidor embutido no aparelho.
 - **Modo Dona Zete:** interface simplificada, voz primeiro, botões grandes.
 - **Modo Cuidador:** área protegida por PIN/biometria para configurar e auditar;
   com conta autenticada e papéis para acesso local e remoto.
@@ -147,9 +172,10 @@ marca o ponto para confirmação. Responder antes da fase indicada evita retraba
   Emergência vence todos, Ajuda espera 5 min por resposta antes de escalar.
 - **Gateways:** OpenGate (`opencode`), HermesGate (`hermes`), AI-gatiator ou
   qualquer API OpenAI-compatível configurada pelo dono.
-- **Eva Core local:** instância no celular Android (Termux, legado) ou em host
-  da casa; no modo standalone padrão o Core fica hospedado e o núcleo local do
-  app garante as funções offline.
+- **Eva Core remoto/auto-hospedado:** instância no host da família ou no A56
+  legado (Termux), acessada por rede; no modo standalone padrão o Core fica
+  hospedado. O Core nunca roda como biblioteca/processo dentro do app; o núcleo
+  local determinístico do app garante as funções offline.
 
 ## 7. Regra de ouro de escopo
 

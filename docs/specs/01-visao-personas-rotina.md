@@ -24,8 +24,11 @@ legado/avançado do A56 atual e ao suporte técnico remoto (QA-01 decidida).
    contatos de confiança.
 3. **Acesso simples para ela:** voz primeiro, botões grandes, português do
    Brasil claro, fala lenta e volume garantido quando possível.
-4. **Um só cérebro:** conversas de voz/texto usam o mesmo gateway/agente do
-   EVA atual, com persona, memória e regras de saúde iguais às da Alexa/Web.
+4. **Um só cérebro, remoto e leve:** o app é um **thin client** sem
+   OpenCode/Hermes/LLM/modelo local; conversas de voz/texto e transcrição
+   remota usam um **endpoint remoto de IA configurável** (Eva Core hospedado ou
+   auto-hospedado, gateway OpenAI-compatível, OpenGate/HermesGate), com a
+   mesma persona, memória e regras de saúde das demais entradas.
 5. **Operação familiar:** familiares configuram contatos, horários e canais no
    modo Cuidador, consultam histórico e recebem resumo diário às 21h30.
 6. **Privacidade por padrão:** dados sensíveis ficam no aparelho/backend
@@ -38,6 +41,10 @@ legado/avançado do A56 atual e ao suporte técnico remoto (QA-01 decidida).
 8. **Termux como legado/avançado:** o A56 atual com Termux continua funcionando
    e pode ser acessado remotamente para suporte, mas não é requisito de
    instalação, uso, pareamento ou atualização para usuários comuns.
+9. **Aparelho leve, sem IA local:** nenhuma instalação de OpenCode, Hermes,
+   LLM, modelo local ou runtime de IA no celular; o aparelho só executa o
+   núcleo determinístico de cuidado, TTS nativo quando possível e chamadas
+   HTTPS ao endpoint remoto de IA configurado no pareamento/Modo Cuidador.
 
 ### 1.3 Métricas de sucesso propostas
 
@@ -50,6 +57,8 @@ legado/avançado do A56 atual e ao suporte técnico remoto (QA-01 decidida).
 | Satisfação da cuidadora/família no piloto | ≥ 4 de 5 em usabilidade e confiança |
 | Instalação e primeiro uso por usuário comum (sem ajuda técnica) | concluir em ≤ 5 min, sem terminal/SSH/scripts, usando loja/APK + QR/código |
 | Configuração remota pelo cuidador | feita de outro aparelho autenticado em ≤ 60 s, sem VPN/Tailscale/SSH |
+| Leveza do app (sem IA local) | memória em uso típica ≤ 150 MB PSS no Android e ≤ 120 MB no iOS; pico ≤ 250 MB; instalação ≤ 40 MB; sem processo/runtime de IA no aparelho |
+| Bateria em uso típico (sem serviço contínuo de microfone) | ≤ 3% em 24 h; medição e diagnóstico no Modo Cuidador |
 | Incidentes de vazamento de token/dado sensível em log | 0 |
 
 ## 2. Personas
@@ -102,8 +111,10 @@ legado/avançado do A56 atual e ao suporte técnico remoto (QA-01 decidida).
 
 ### 2.4 Cuidador(a) técnico(a) — Evandro ou pessoa autorizada
 
-- Configura dispositivo, permissões, contatos, remédios, gateway, Telegram e
-  Alexa; consulta logs; exporta/apaga dados.
+- Configura dispositivo, permissões, contatos, remédios, **endpoint remoto de
+  IA** (tipo, URL, autenticação/token, modelo, teste de conexão), Telegram e
+  Alexa; consulta logs; exporta/apaga dados. O endpoint remoto roda fora do
+  celular; não há instalador de IA no aparelho.
 - Acessa o **Modo Cuidador** protegido por PIN/biometria e, para uso remoto,
   por **conta autenticada do cuidador** (login/OTP, papéis e sessões
   revogáveis), com sincronização segura pelo backend/pareamento.
@@ -126,7 +137,9 @@ legado/avançado do A56 atual e ao suporte técnico remoto (QA-01 decidida).
   português, pareia com QR/código e recebe atualização automática.
 - O cuidador pode ser uma pessoa com pouco letramento técnico: configura
   remédios, contatos e permissões tocando em cartões explicados, e pode
-  configurar à distância pelo próprio celular autenticado.
+  configurar à distância pelo próprio celular autenticado. O endpoint de IA
+  padrão vem do pareamento/backend hospedado; trocar para um gateway/OpenGate/
+  HermesGate próprio é opção avançada do Modo Cuidador (URL + autenticação).
 - O suporte técnico é acionado por botão/“Preciso de ajuda”, não por terminal;
   Tailscale/SSH existem apenas como ferramenta avançada de suporte no host
   legado, nunca como passo exigido do usuário.
@@ -147,15 +160,20 @@ legado/avançado do A56 atual e ao suporte técnico remoto (QA-01 decidida).
 
 ### 3.2 Cenário B — Ela fala “Oi Eva, socorro”
 
-1. O wake word “Oi Eva” abre o ouvido; o STT transcreve (ex.: “Só Corvo!” por
-   erro fonético).
-2. O classificador determinístico (sem LLM) reconhece **EMERGÊNCIA**.
-3. O app responde em voz calma:
+1. O botão “Falar com a Eva” (ou atalho/assistente do sistema no Android; sem
+   serviço contínuo de microfone) abre o ouvido; o reconhecimento de fala usa o
+   serviço nativo do sistema ou o endpoint remoto de transcrição quando há
+   rede, e transcreve (ex.: “Só Corvo!” por erro fonético).
+2. O classificador determinístico do app (sem LLM e sem rede) reconhece
+   **EMERGÊNCIA**.
+3. O app responde em voz calma (TTS nativo, funciona offline):
    “Calma, dona Zete, estou aqui com a senhora. Já avisei seu filho agora
    mesmo. Se for algo grave, ligue para o SAMU, um nove dois.”
-4. Em paralelo e sem esperar o GPS: envia ao Eva Core → Telegram o texto
-   (nível, transcrição, hora, bateria, aparelho) e o áudio dela; em seguida
-   busca localização (GPS → rede → último local, até 90 s) e envia texto + pin.
+4. Em paralelo e sem esperar o GPS: envia ao endpoint remoto/Eva Core → Telegram
+   o texto (nível, transcrição, hora, bateria, aparelho) e o áudio dela; se
+   estiver sem rede, guarda na fila local, avisa com clareza e tenta SMS/ligação.
+   Em seguida busca localização (GPS → rede → último local, até 90 s) e envia
+   texto + pin quando houver conexão.
 5. Se o Telegram/Matrix falhar, usa SMS e ligações pelo aparelho.
 6. Liga em sequência para Evandro, Ana Paula e Amanda até alguém atender ou o
    Júnior responder no Telegram; cada passo é registrado e avisado.
@@ -209,23 +227,29 @@ legado/avançado do A56 atual e ao suporte técnico remoto (QA-01 decidida).
 3. O resumo é um recurso separado do lembrete de remédio; pode ser enviado
    depois das 21h por decisão explícita (ver QA-05).
 
-### 3.8 Cenário H — Conversa livre com o agente
+### 3.8 Cenário H — Conversa livre com o agente remoto
 
-1. “Oi Eva, que horas são?” → STT → classificador não reconhece ajuda/recado
-   → envia ao Eva Core → gateway (gateway configurado → OpenGate → HermesGate,
-   conforme política) → resposta sanitizada e falada por inteiro.
-2. Se o gateway falhar: responde com calma que não conseguiu processar e tenta
-   fallback; não deixa o ouvido surdo por 100 s (agente em segundo plano, uma
-   pergunta por vez; socorro é tratado na hora).
-3. O histórico fica associado à sessão `voz`/dispositivo e aparece no modo
-   Cuidador.
+1. “Oi Eva, que horas são?” → STT nativo/remoto → classificador local não
+   reconhece ajuda/recado → app envia ao **endpoint remoto de IA configurado**
+   (Eva Core hospedado/auto-hospedado → gateway → OpenGate → HermesGate,
+   conforme política; ou gateway/OpenGate/HermesGate configurado direto no
+   Modo Cuidador) → resposta sanitizada e falada por inteiro com TTS nativo.
+2. Sem rede ou endpoint indisponível: o app avisa com clareza “Estou sem
+   internet agora. Os remédios e o socorro continuam funcionando.” e não tenta
+   rodar IA local; socorro/lembretes continuam locais e determinísticos.
+3. Se o endpoint falhar com rede: responde com calma que não conseguiu
+   processar e tenta fallback; não deixa o ouvido surdo (uma pergunta por vez;
+   socorro é tratado na hora).
+4. O histórico fica associado à sessão `voz`/dispositivo e aparece no modo
+   Cuidador (respeitando retenção/consentimento).
 
 ### 3.9 Cenário I — Instalação standalone e pareamento por QR/código
 
 1. O cuidador instala a Eva na loja/APK, abre o app e escolhe “Sou cuidador”;
-   cria/entra na conta, aceita privacidade e configura perfil, rotina e
-   contatos. O backend é provisionado automaticamente — sem servidor, terminal,
-   scripts ou SSH.
+   cria/entra na conta, aceita privacidade e configura perfil, rotina,
+   contatos e, se quiser, o endpoint remoto de IA (padrão já vem do backend
+   hospedado). O backend é provisionado automaticamente — sem servidor,
+   terminal, scripts ou SSH; nenhuma IA é instalada no celular.
 2. No aparelho da pessoa cuidada, instala a Eva pela loja/APK, escolhe “Vou
    usar a Eva” e escaneia o QR ou digita o código de 6 dígitos exibido pelo
    cuidador.
@@ -266,15 +290,16 @@ legado/avançado do A56 atual e ao suporte técnico remoto (QA-01 decidida).
 |---|---|---|
 | Rotina de remédios da mãe sem “já tomei” | Sim | iOS usa notificação local agendada; Android pode usar alarme exato |
 | Nada de detecção de queda por acelerômetro | Sim (não fazer) | Movimento só para “celular parado” |
-| Lembretes por voz/TTS | Sim | Voz nativa pt-BR; opcional Piper/Supertonic via backend |
+| Lembretes por voz/TTS | Sim | Voz nativa pt-BR local quando disponível; opcional Piper/Supertonic via endpoint remoto (nunca modelo local no celular) |
 | Alexa | Sim (integrar ao backend existente) | O app não executa a skill; Echo é aparelho separado |
 | Resumo diário 21h30 | Sim (novo) | Pode ser gerado no backend e/ou app |
 | `/loc` e localização GPS | Sim | Permissões e segundo plano variam por SO |
 | Socorro com ligações em sequência Evandro/Ana Paula/Amanda | Sim | Automático garantido no Android; no iOS requer confirmação do sistema |
 | Alerta de bateria baixa e celular parado | Sim | Background limitado no iOS |
 | Telegram (alertas, comandos, respostas lidas em voz) | Sim | Bot e token ficam no Eva Core |
-| Voz/wake word | Sim | Android sempre ativo via serviço; iOS limitado a primeiro plano/Siri/Shortcuts |
-| OpenGate/HermesGate/gateway | Sim | Configurados no Eva Core; app só conversa com o core |
+| Voz/wake word | Sim, leve | Botão “Falar com a Eva” + assistente/atalho do sistema; **sem** serviço contínuo de microfone nem modelo de wake word embutido; STT nativo ou remoto |
+| OpenGate/HermesGate/gateway/endpoint remoto de IA | Sim | Configurados no Eva Core ou no Modo Cuidador como endpoint remoto (URL + autenticação); app nunca embute OpenCode/Hermes/LLM/modelo local |
+| App fino sem IA local | Sim (novo, QA-16) | Sem OpenCode/Hermes/LLM/runtime de IA no aparelho; baixo consumo de memória/bateria; funções de cuidado locais e determinísticas |
 | Privacidade/segurança/LGPD | Sim | Ver documento 07 |
 | Instalação standalone sem Termux/terminal/scripts/SSH | Sim (novo, decidido em QA-01) | Loja/APK, onboarding guiado, QR/código, permissões passo a passo, atualização automática |
 | Configuração remota pelo cuidador autenticado | Sim (novo) | Conta + sincronização segura pelo backend/pareamento; Tailscale/SSH só suporte avançado |
@@ -287,6 +312,11 @@ legado/avançado do A56 atual e ao suporte técnico remoto (QA-01 decidida).
   o EVA orienta e mostra o número).
 - Substituir a Alexa ou fazer o Echo falar sem comando/lembrete da Amazon.
 - Rodar shell/terminal irrestrito no iPhone ou no Android comum.
+- Instalar, embutir ou executar OpenCode, Hermes, LLM, modelo/IA local,
+  runtime de IA, serviços como `whisper.cpp`/`sherpa-onnx`/`openWakeWord`/
+  `Porcupine` ou o Eva Core dentro do celular (decisão do dono, QA-16).
+- Garantir conversa livre/STT remoto sem internet: sem rede, o app só mantém
+  as funções locais determinísticas e avisa com clareza.
 - Exigir Termux, terminal, scripts, SSH, edição de arquivos, URL de servidor
   ou variáveis de ambiente do usuário comum para instalar, parear, usar,
   atualizar ou configurar a Eva pelo cuidador.

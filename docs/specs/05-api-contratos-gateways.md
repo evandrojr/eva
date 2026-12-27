@@ -5,14 +5,22 @@
 - **Base URL:** `https://<eva-core>/api/v1`. No **modo standalone padrão**
   aponta para o Eva Core **hospedado** (serviço gerenciado) e o endpoint é
   descoberto pelo QR/código de pareamento — o usuário comum nunca digita URL.
-  No modo avançado/legado pode apontar para host da família/A56 via HTTPS com
-  certificado válido ou Tailnet; nunca expor Web UI/terminal.
+  No modo avançado/legado pode apontar para host remoto/A56 via HTTPS com
+  certificado válido ou Tailnet; nunca expor Web UI/terminal. O app é **thin
+  client**: não embute Core, OpenCode, Hermes, LLM nem runtime de IA.
+- **Endpoint remoto de IA:** além do Eva Core, o app pode ser configurado
+  (Modo Cuidador ou pareamento) para chamar diretamente um endpoint remoto
+  OpenAI-compatível (gateway/OpenGate/HermesGate/backend hospedado) com
+  `base_url`, modelo, modo de autenticação e token no Keychain/Keystore. O
+  contrato está nas seções 2.8 e 4.6; nunca há fallback para IA local.
 - **Formato:** JSON UTF-8; campos em `snake_case`; datas em ISO 8601 com
   offset; IDs string; erros padronizados.
 - **Autenticação de dispositivo:** `Authorization: Bearer <device_access_token>`
   (JWT ou token opaco) + `X-Device-Id: <device_id>`. Tokens de dispositivo têm
   escopo (`mobile:read`, `mobile:write`, `mobile:help`, `mobile:location`,
-  `mobile:admin`) e podem ser revogados no Core. Comparação em tempo constante.
+  `mobile:ai`, `mobile:admin`) e podem ser revogados no Core. Comparação em
+  tempo constante. No endpoint direto `openai_compatible`, o segredo é o token
+  do próprio endpoint (Bearer) guardado no cofre do SO, nunca embutido no app.
 - **Autenticação do cuidador remoto:** `Authorization: Bearer <caregiver_session_token>`
   (sessão de conta, separada do token de dispositivo) + escopo derivado do
   papel (`caregiver:read`, `caregiver:config`, `caregiver:admin`) e step-up
@@ -86,8 +94,21 @@ Resposta `200`:
   "refresh_token": "eva_rt_...",
   "expires_in": 3600,
   "core_time": "2026-12-27T11:00:00-03:00",
+  "ai_endpoint": {
+    "kind": "eva_core",
+    "provider_hint": "hosted_backend",
+    "base_url": "https://eva.example.app",
+    "model": null,
+    "auth_mode": "device_token",
+    "allow_sensitive": false,
+    "timeout_ms": 20000,
+    "source": "pairing"
+  },
   "features": {
-    "wake_word_background": true,
+    "remote_ai": true,
+    "local_ai": false,
+    "voice_capture_on_demand": true,
+    "remote_stt": true,
     "auto_call": true,
     "auto_sms": true,
     "background_location": true,
@@ -98,6 +119,12 @@ Resposta `200`:
 }
 ```
 
+- `management_mode` ∈ `hosted`/`self_hosted`/`legacy_termux`; não existe
+  `embedded`. `features.local_ai` é sempre `false` (QA-16). O descritor
+  `ai_endpoint` não contém segredo; quando `auth_mode = "bearer"`, o token é
+  entregue por canal autenticado ou configurado no Modo Cuidador e guardado no
+  Keychain/Keystore.
+
 **QR de pareamento (conteúdo mínimo):**
 
 ```json
@@ -106,7 +133,14 @@ Resposta `200`:
   "core_url": "https://eva.example.app",
   "pairing_code": "482913",
   "qr_token": "evapair_...",
-  "expires_at": "2026-12-27T11:10:00-03:00"
+  "expires_at": "2026-12-27T11:10:00-03:00",
+  "ai_endpoint": {
+    "kind": "eva_core",
+    "base_url": "https://eva.example.app",
+    "model": null,
+    "auth_mode": "device_token",
+    "allow_sensitive": false
+  }
 }
 ```
 
@@ -116,7 +150,9 @@ Resposta `200`:
   10 min, é de uso único e pode ser exibido como QR. No app, o usuário comum
   escaneia ou digita os 6 dígitos; o `core_url`/`qr_token` são preenchidos
   automaticamente.
-- O QR nunca contém senha, token de bot, chave de LLM ou dados de saúde.
+- O QR nunca contém senha, token de bot, chave/token de LLM/gateway ou dados
+  de saúde; apenas o descritor público do endpoint remoto de IA. O cuidador
+  pode trocar o endpoint remoto no Modo Cuidador (seção 2.1.2).
 - Falha/expiração: `401 invalid_pairing_code`; bloquear após 5 tentativas.
 - O `POST /api/v1/auth/pair` devolve apenas credenciais de dispositivo com
   escopo mínimo; a conta do cuidador não é criada nem logada no aparelho da
@@ -154,9 +190,9 @@ Resposta `200`:
 ### 2.1.1 Configuração remota e sincronização
 
 - O cuidador remoto usa os mesmos endpoints `/profile`, `/reminders`,
-  `/contacts`, `/settings/*`, `/channels/*`, `/gateways/*`, `/device-alerts/*`
-  com sessão de cuidador + `X-Workspace-Id`/`X-Profile-Id` (ou escopo no
-  token); o aparelho da pessoa cuidada usa token de dispositivo.
+  `/contacts`, `/settings/*`, `/channels/*`, `/gateways/*`, `/device-alerts/*`,
+  `/settings/ai` com sessão de cuidador + `X-Workspace-Id`/`X-Profile-Id` (ou
+  escopo no token); o aparelho da pessoa cuidada usa token de dispositivo.
 - Alterações incrementam `version` e `updated_at`; o aparelho sincroniza por
   `GET ...?since=`/`If-None-Match` e recebe `config_changed` por SSE/polling/
   push. Conflitos seguem last-write-wins por campo com log de auditoria.
@@ -164,6 +200,28 @@ Resposta `200`:
   Tailscale obrigatório nem conta de cuidador hospedada); o pareamento pode ser
   feito por QR/código do Core legado e o app mostra
   `management_mode: "legacy_termux"` no diagnóstico avançado.
+
+### 2.1.2 Endpoint remoto de IA (configuração e teste)
+
+| Método | Caminho | Descrição |
+|---|---|---|
+| `GET` | `/api/v1/settings/ai` | descriptor do endpoint de IA efetivo (sem token; `token_masked`/`configured`) + status do último teste |
+| `PUT` | `/api/v1/settings/ai` | cuidador configura endpoint: `kind` (`eva_core`/`openai_compatible`), `provider_hint`, `base_url`, `model`, `auth_mode`, `token` (write-only; nunca devolvido), `extra_headers` não sensíveis, `allow_sensitive`, `timeout_ms`; grava `AuditLog` e incrementa `version` |
+| `POST` | `/api/v1/settings/ai/test` | testa conexão/autenticação (health/`/v1/models`/`/healthz` ou modelo leve) e devolve `{ok, latency_ms, route, model, error_code?}` sem vazar segredo |
+| `DELETE` | `/api/v1/settings/ai` | volta ao endpoint padrão do Core/pareamento |
+
+- Validação de URL: apenas `https://` fora de rede privada/Tailnet; `http://`
+  em IP privado/Tailnet exige `allow_insecure_private=true` explícito e aviso
+  no Modo Cuidador; bloquear `file://`, loopback do próprio aparelho e
+  redirecionamentos para destinos não permitidos.
+- O token é write-only/mascarado; nunca aparece em resposta, log, auditoria ou
+  exportação. `auth_mode="none"` só permitido em rede privada explícita.
+- Se o endpoint for direto (`openai_compatible`), o aparelho pode usar o
+  descriptor recebido por pareamento/`settings/ai` sem depender do Core em cada
+  mensagem; o Core continua fonte de verdade de configuração/auditoria. Dados
+  sensíveis respeitam `allow_sensitive` (bloqueados em HermesGate/`:free`).
+- Não existe endpoint para instalar/baixar modelo, OpenCode, Hermes ou runtime
+  de IA no aparelho.
 
 ### 2.2 Perfil, consentimento e configuração
 
@@ -304,6 +362,14 @@ Regras:
   enviado; Matrix opcional; localização chega em evento separado.
 - `contacts` só são devolvidos para dispositivo com escopo `mobile:help`,
   porque o app precisa discar offline; não retornar em logs/telemetria.
+- **Offline/fila:** o app persiste o incidente localmente (status
+  `pendente_offline`) antes de tentar a rede, com `Idempotency-Key` =
+  `incident_id`; ao reconectar envia `POST /api/v1/help/incidents` com
+  `sent_at` original e campo aditivo `queued_offline: true`/`attempts`. O Core
+  devolve `200/201` sem duplicar alerta, marca `atrasado` pelo horário original
+  e não reativa ligações que já terminaram. Enquanto offline, a UX avisa com
+  clareza que o aviso remoto está pendente e que SMS/ligação local estão sendo
+  tentados; `/api/v1/help/status` expõe `offline_queue_count` no Modo Cuidador.
 
 **Eventos do incidente** (`POST .../events`):
 
@@ -399,13 +465,14 @@ app estiver offline, guarda na fila; ao reconectar, envia com o `occurred_at`
 original e o Core deduplica por `id`/janela (não alarma duas vezes pelo mesmo
 episódio).
 
-### 2.8 Conversa e voz
+### 2.8 Conversa, voz e endpoint remoto de IA
 
 | Método | Caminho | Descrição |
 |---|---|---|
 | `POST` | `/api/v1/chat` | envia texto/transcrição; resposta síncrona curta ou `pending` |
 | `GET` | `/api/v1/chat/result?session_id=&wait_ms=` | busca resposta pendente (modelo Alexa) |
 | `POST` | `/api/v1/chat/stream` | opcional: SSE de resposta incremental |
+| `POST` | `/api/v1/voice/transcribe` | STT remoto opcional: áudio temporário (≤ 10 MB, ≤ 30 s) → `{text, confidence?}`; nunca fonte de verdade de ajuda/emergência |
 | `GET` | `/api/v1/conversations` | lista conversas/sessões (cuidador) |
 | `GET` | `/api/v1/conversations/{id}/messages` | mensagens paginadas |
 | `POST` | `/api/v1/voice/stop` | sinaliza parada de TTS (também controle local) |
@@ -444,6 +511,28 @@ Regras:
 - `route`/`model` auxiliam diagnóstico, sem expor chave.
 - `wait_ms` padrão 6000, máximo 7000 para voz/Alexa; o app pode usar
   `wait_ms` maior (ex.: 20000) ou SSE se preferir.
+- **Cliente do endpoint remoto direto (`kind = openai_compatible`):** quando o
+  cuidador configurou gateway/OpenGate/HermesGate remoto, o app chama
+  `POST <ai_base_url>/v1/chat/completions` (JSON OpenAI, `model` configurado,
+  `messages` com persona/regras da Dona Zete fornecidas pelo Core/contrato,
+  `stream: false`; se `stream: true`, tratar chunk único para HermesGate),
+  com `Authorization: Bearer <token no cofre>`, `X-Session-Id` quando
+  aplicável e **sem `X-Auto-Approve` por padrão**. Trata `429/5xx/timeout`
+  com mensagem calma, timeout padrão 20 s (voz 7–10 s) e nunca executa
+  ferramentas/OpenCode/Hermes no aparelho. Para testar conexão: `GET
+  <base>/v1/models` (OpenGate/HermesGate) ou `GET <base>/healthz`
+  (HermesGate). Dados sensíveis não são enviados a endpoint
+  `allow_sensitive=false`/HermesGate `:free`.
+- **`POST /api/v1/voice/transcribe`:** multipart/áudio temporário ≤ 10 MB/30 s;
+  auth de dispositivo com escopo `mobile:ai`; resposta `{"text":"...",
+  "confidence":0.9}`; áudio apagado após transcrição (retenção curta só se
+  opt-in explícito); erro `503 voice_unavailable` → app orienta repetir/usar
+  botão de ajuda, sem STT local por modelo embutido.
+- **Offline/erros:** sem rede/endpoint indisponível o app mostra aviso claro e
+  não chama IA local; `chat` não é replicado automaticamente como mensagem
+  nova ao voltar a rede (o usuário decide “Tentar de novo”); eventos de
+  cuidado (ajuda, localização, adesão, alertas de aparelho, resumo) usam a
+  fila `outbox` idempotente.
 
 ### 2.9 Eventos em tempo real
 
@@ -456,8 +545,8 @@ Eventos mínimos:
 - `caregiver_reply` `{incident_id, text, from_name}` → app fala “Recado do
   Júnior: …” e cancela ligações;
 - `location_request` `{request_id, incident_id?}` → app coleta e envia;
-- `config_changed` `{kind:"reminders"|"contacts"|"device_alert"|...}` → app
-  ressincroniza;
+- `config_changed` `{kind:"reminders"|"contacts"|"device_alert"|"ai_endpoint"|...}`
+  → app ressincroniza (inclusive descritor do endpoint remoto de IA);
 - `reminder_test` `{task_id}` → app simula aviso (dry-run, sem tocar contatos);
 - `incident_cancelled` `{incident_id}`;
 - `daily_summary_ready` `{summary_date}`;
@@ -501,7 +590,7 @@ Resposta nunca devolve o token; `masked_token` no máximo
 ## 3. Compatibilidade com endpoints internos existentes
 
 Os endpoints atuais do EVA Go continuam existindo nos modos **legado/Termux**
-(A56 atual) e **local/avançado** para Web UI/scripts/testes no aparelho/host,
+(A56 atual) e **auto-hospedado remoto** para Web UI/scripts/testes no host,
 mas **não devem ser expostos diretamente à internet** nem usados pelo app como
 API pública. No **Core hospedado padrão** eles não fazem parte do produto
 standalone; o app nunca depende deles:
@@ -522,12 +611,21 @@ standalone; o app nunca depende deles:
 
 ## 4. Integração com OpenGate, HermesGate e gateway OpenAI-compatível
 
+> **Onde rodam (QA-16):** OpenCode, Hermes, OpenGate, HermesGate, LLM e
+> qualquer runtime de IA rodam **somente no servidor/host remoto** (Eva Core
+> hospedado, host da família ou A56 legado), nunca no celular. O app é thin
+> client: ou fala com o Eva Core (`/api/v1/chat`), ou, quando o cuidador
+> configurar um endpoint remoto direto, fala com o gateway/OpenGate/HermesGate
+> por HTTPS usando o contrato OpenAI-compatível (seção 2.8/4.6).
+
 ### 4.1 Camada de roteamento no Eva Core
 
 No modo standalone padrão, a configuração de gateways/chaves fica no **Core
 hospedado** e é editada pelo cuidador autenticado (com aviso de privacidade e
-`allow_sensitive=false` por padrão); no modo local/legado, fica em
-`~/.eva/config.json` do host. Em ambos, o app nunca recebe chaves.
+`allow_sensitive=false` por padrão); no modo auto-hospedado/legado, fica em
+`~/.eva/config.json` do host remoto. Em ambos, o app nunca recebe chaves de
+provedor embutidas; no endpoint direto opcional, o token fica no cofre do
+aparelho e pode ser revogado.
 
 ```
 chatRequest(session, channel, purpose)
@@ -590,8 +688,11 @@ Base: `opengate_url` (ex.: `http://127.0.0.1:2211` ou tailnet
   - resposta OpenAI padrão; erros 401/403/429/5xx ou timeout disparam próxima
     rota do Eva Core.
 - Segurança: OpenGate é poderoso (executa ferramentas/arquivos no host);
-  expor somente na tailnet/localhost com token, nunca na internet pública. O
-  app **não** chama OpenGate diretamente.
+  expor somente na tailnet/localhost com token, nunca na internet pública.
+  No modo padrão o app **não** chama OpenGate diretamente (só o Eva Core); no
+  modo avançado `openai_compatible` configurado pelo cuidador, o app pode
+  chamá-lo remotamente por HTTPS/Tailnet com Bearer no cofre, sem
+  `X-Auto-Approve` por padrão e sem expor o host na internet.
 
 ### 4.4 Contrato com HermesGate
 
@@ -612,7 +713,8 @@ Base: `hermesgate_url` (padrão `http://127.0.0.1:2212`), token
   `allow_sensitive` deve ser `false` por padrão; o Core só usa HermesGate
   para perguntas genéricas quando o dono habilitar explicitamente. Nunca
   enviar transcrição de ajuda/emergência, localização, rotina de remédios,
-  telefone ou histórico de saúde para HermesGate.
+  telefone ou histórico de saúde para HermesGate. O app também aplica esse
+  bloqueio quando configurado para endpoint direto HermesGate/`:free`.
 
 ### 4.5 Cadeia e observabilidade
 
@@ -624,6 +726,32 @@ Base: `hermesgate_url` (padrão `http://127.0.0.1:2212`), token
   com modelo rápido (ex.: `deepseek/deepseek-flash`), como já verificado.
 - Testes de contrato devem simular gateway, OpenGate e HermesGate com servidores
   HTTP locais/fake; nunca chamar APIs reais em teste automatizado.
+
+### 4.6 Modo `openai_compatible` direto no app (opcional)
+
+- Habilitado só no Modo Cuidador (local/remoto autenticado) ou por descritor de
+  pareamento; padrão é `eva_core`.
+- Campos: `base_url`, `model`, `auth_mode` (`bearer`/`none` só rede privada),
+  `token` (write-only, cofre), `extra_headers` não sensíveis (ex.:
+  `X-Session-Id`), `timeout_ms`, `allow_sensitive`, `provider_hint`.
+- Requisição: `POST <base_url>/v1/chat/completions` com `messages` contendo
+  persona/regras de saúde da Dona Zete (versão do Core/contrato), `stream:
+  false`; headers `Authorization: Bearer …` quando `bearer`; `X-Session-Id`
+  quando aplicável; **não** enviar `X-Auto-Approve` por padrão.
+- Resposta: extrai `choices[0].message.content`; sanitiza para fala/TTS;
+  `429/5xx/timeout` → mensagem calma + `503 ai_endpoint_unavailable` local,
+  sem retry infinito; `401/403` → avisar cuidador e pedir reconfiguração.
+- `GET <base_url>/v1/models`/`/healthz` para o botão “Testar conexão”; status
+  e `latency_ms` exibidos no Modo Cuidador. STT no modo direto usa o
+  reconhecimento nativo do sistema ou, se o endpoint oferecer,
+  `POST <base_url>/v1/audio/transcriptions` com áudio temporário; se não
+  houver nenhum dos dois, o app avisa e oferece botões de cuidado (sem modelo
+  local).
+- `X-Session-Id` e `X-Auto-Approve`: ver seção 4.3; o app nunca envia
+  `X-Auto-Approve` por padrão e não executa ferramentas no aparelho.
+- Segurança: TLS validado; URL sem redirecionamento arbitrário; token mascarado
+  e fora de logs/backups/exportação; endpoint `:free` bloqueado para dados
+  sensíveis; sem OpenCode/Hermes/LLM no aparelho.
 
 ## 5. Contrato da skill Alexa (mantido no Core)
 
@@ -674,4 +802,6 @@ Base: `hermesgate_url` (padrão `http://127.0.0.1:2212`), token
   contra servidor fake e contra o Core real em modo teste/dry-run, cobrindo
   tanto o **Core hospedado** (conta do cuidador, pareamento, sync remoto)
   quanto o **modo legado/Termux** (pareamento por código/QR do Core) com o
-  mesmo `/api/v1`.
+  mesmo `/api/v1`, e o **endpoint remoto de IA direto**
+  (`openai_compatible`) incluindo configuração/teste/segredo mascarado e
+  bloqueio de dados sensíveis em `:free`.

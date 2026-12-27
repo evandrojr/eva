@@ -19,14 +19,20 @@ contas de cuidador e credenciais. Regras obrigatórias:
    idempotência e auditoria.
 4. **Titular no centro:** consentimento compreensível, possibilidade de
    revogar, exportar e apagar; a Dona Zete é informada em linguagem simples.
-5. **Sem segredos no cliente:** chaves de LLM, tokens de bot Telegram/Alexa e
-   senhas de Matrix ficam no Eva Core (hospedado por padrão no modo standalone,
-   ou local/legado); o app recebe apenas token de dispositivo, sessão do
-   cuidador quando aplicável e dados necessários para operar offline.
+5. **Sem segredos embutidos e sem IA local:** chaves de provedor de LLM,
+   tokens de bot Telegram/Alexa e senhas de Matrix ficam no Eva Core (hospedado
+   por padrão no modo standalone, ou auto-hospedado/legado remoto); o app
+   recebe apenas token de dispositivo, sessão do cuidador quando aplicável,
+   descritor do endpoint remoto de IA e o token específico do endpoint direto
+   (quando configurado pelo cuidador), guardado no Keychain/Keystore. O app não
+   contém OpenCode, Hermes, LLM, modelo local nem runtime de IA (QA-16).
 6. **Instalação simples também é requisito de segurança:** usuário comum não
    instala Termux, não abre terminal, não usa SSH e não cola tokens/URLs; o
    pareamento é por QR/código de uso único gerado pelo cuidador autenticado, e
    atualizações vêm da loja ou de APK assinado.
+7. **Superfície mínima no aparelho:** thin client sem runtime de IA, sem
+   serviço contínuo de microfone e sem modelos baixados reduz memória, bateria
+   e risco de execução local não autorizada.
 
 ## 2. Classificação dos dados
 
@@ -36,8 +42,8 @@ contas de cuidador e credenciais. Regras obrigatórias:
 | Localização | latitude/longitude/precisão/fonte/horário | Sensível/pessoal | app + Core; enviada a Telegram/Matrix no `/loc`/alerta | consentimento específico; execução de pedido de ajuda |
 | Áudio de voz | gravação do pedido de ajuda/recado | Sensível | temporário no app; enviado ao Core/Telegram quando alerta | consentimento; segurança da titular; apagado após uso/retenção curta |
 | Contatos de emergência | nome, telefone, ordem, `pending` | Pessoal de terceiros | Core + cache do app (cifrado) | legítimo interesse/consentimento do contato; proteção vital |
-| Credenciais | tokens de dispositivo, sessão/conta do cuidador, token Telegram/Alexa, chaves LLM/OpenGate/HermesGate | **Crítico** | cofre do SO (app), Core hospedado (cofre/segredo gerenciado) ou host legado (arquivo 0600/env) | segurança/execução |
-| Conversas | mensagens texto/voz com o agente | Pessoal (pode conter saúde) | app + Core + provedor LLM escolhido | prestação do serviço; consentimento/transparência |
+| Credenciais | tokens de dispositivo, sessão/conta do cuidador, token do endpoint remoto de IA direto, token Telegram/Alexa, chaves LLM/OpenGate/HermesGate | **Crítico** | cofre do SO (app: tokens de dispositivo/cuidador/endpoint direto), Core hospedado (cofre/segredo gerenciado) ou host remoto/legado (arquivo 0600/env) | segurança/execução |
+| Conversas/STT | mensagens texto/voz com o agente; áudio temporário para transcrição remota | Pessoal (pode conter saúde) | app (cache/retenção curta) + Core/endpoint remoto de IA + provedor escolhido; nunca modelo local no aparelho | prestação do serviço; consentimento/transparência |
 | Alertas do aparelho | bateria, inatividade, movimentação | Pessoal | app + Core | cuidado; consentimento |
 | Metadados técnicos | versão, modelo, logs, latência, erros | Pessoal mínimo | app/Core | segurança/observabilidade; retenção curta |
 | Auditoria/consentimento | quem alterou o quê, aceite/revogação | Pessoal | Core | conformidade legal; retenção 5 anos |
@@ -46,6 +52,10 @@ contas de cuidador e credenciais. Regras obrigatórias:
 lista de contatos completa, localização contínua sem finalidade, gravação de
 microfone 24 h, clipboard, histórico de navegação, biometria em si (usar apenas
 API segura do SO), senhas de terceiros.
+
+**Nunca executar/armazenar no aparelho:** OpenCode, Hermes, LLM, modelo/pesos
+de IA, runtime de inferência, serviço contínuo de escuta ou o Eva Core —
+decisão do dono (QA-16). O aparelho é thin client.
 
 ## 3. Arquitetura de segurança
 
@@ -57,9 +67,15 @@ API segura do SO), senhas de terceiros.
 - **Padrão standalone:** app ↔ **Eva Core hospedado** por HTTPS público com
   certificado válido e reverse proxy; endpoint vem do QR de pareamento, sem
   digitação de URL/token pelo usuário. Web UI/terminal/arquivos nunca expostos.
-- **Modo avançado/legado:** host da família/A56 via HTTPS privado com
+- **Modo avançado/legado:** host remoto da família/A56 via HTTPS privado com
   certificado válido ou Tailscale/WireGuard; Tailscale/SSH ficam restritos a
   suporte avançado e não são requisito de instalação/uso/configuração remota.
+- **Endpoint remoto de IA direto (opcional):** TLS validado obrigatório fora de
+  rede privada/Tailnet; HTTP sem TLS só em rede privada explícita com aviso no
+  Modo Cuidador; bloquear `file://`, loopback do aparelho e redirecionamentos
+  arbitrários; URL e token configurados por cuidador autenticado (auditoria);
+  nunca expor OpenGate/HermesGate na internet pública — preferir Eva Core
+  hospedado atuando como proxy autenticado.
 - Pinning de certificado opcional no app (avaliar risco de rotação; não
   obrigatório no MVP se certificado público/Tailnet).
 - Headers de segurança no Core: HSTS (quando HTTPS público), `Cache-Control:
@@ -82,8 +98,15 @@ API segura do SO), senhas de terceiros.
   `workspace_id`.
 - **Papéis e isolamento:** `owner`/`caregiver` com permissões explícitas;
   isolamento obrigatório por `workspace_id`/`profile_id` em toda consulta e
-  evento; convidar/remover cuidadores, revogar dispositivo e apagar dados
-  exigem step-up (reautenticação/OTP) e geram auditoria.
+  evento; convidar/remover cuidadores, revogar dispositivo, alterar endpoint
+  remoto de IA e apagar dados exigem step-up (reautenticação/OTP) e geram
+  auditoria.
+- **Endpoint remoto de IA:** no modo padrão o token de dispositivo (`mobile:ai`)
+  só autentica no Eva Core; no modo direto, o token/Bearer do gateway/OpenGate/
+  HermesGate é write-only, mascarado, guardado no cofre do SO, revogável no
+  Modo Cuidador e removido em “Sair e apagar”; nunca vai para QR, log, backup
+  ou exportação; o app não envia `X-Auto-Approve` por padrão e bloqueia dados
+  sensíveis em `:free`/`allow_sensitive=false`.
 - **Sessão de suporte:** temporária (≤ 30 min), consentida pelo cuidador,
   revogável, auditada, com escopo apenas de diagnóstico/status; nunca expõe
   terminal/SSH. Tailscale/SSH só em host legado/local como opção avançada.
@@ -102,10 +125,15 @@ API segura do SO), senhas de terceiros.
 - Segredos/tokens: Keychain (iOS, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`)
   e Android Keystore (EncryptedSharedPreferences ou equivalente com chave
   não exportável). Nunca em `SharedPreferences`/`UserDefaults`/Hive sem cifra.
+  Inclui tokens de dispositivo, sessão do cuidador e token do endpoint remoto
+  de IA direto.
 - Banco SQLite cifrado com chave aleatória 256 bits guardada no cofre; se o
   cofre for perdido, banco fica ilegível (sem fallback inseguro).
+- **Sem IA/modelos no armazenamento local:** nenhum peso, modelo, vocabulário,
+  índice vetorial ou cache de inferência é baixado/guardado no aparelho.
 - Arquivos temporários de áudio no diretório privado do app, apagados após
-  envio/transcrição e em até 24 h; sem backup automático.
+  envio/transcrição e em até 24 h; sem backup automático; limite de tamanho e
+  expurgo na fila offline.
 - Desabilitar backup automático de dados sensíveis (Android `allowBackup=false`
   ou regras de exclusão; iOS excluir do iCloud backup).
 - Capturas de tela/visão de tarefas recentes: ocultar conteúdo sensível na
@@ -122,7 +150,7 @@ API segura do SO), senhas de terceiros.
   repositório; backups cifrados; segregação de ambientes (produção/teste);
   retenção/expurgo por workspace; logs sem PII/segredos. Operador/fornecedor
   de hospedagem entra como operador na LGPD (ver 5.5).
-- **Modo local/legado:** arquivos `~/.eva/*.json` com permissão `0600` quando
+- **Modo auto-hospedado remoto/legado:** arquivos `~/.eva/*.json` com permissão `0600` quando
   contêm segredos/dados sensíveis (`telegram.json`, `matrix.json`,
   `help.json`, `help_log.json`, `config.json`, `device_alert.json`);
   diretório `~/.eva` `0700`; credenciais em variável de ambiente/arquivo
@@ -140,9 +168,16 @@ API segura do SO), senhas de terceiros.
 - Validar e limitar toda entrada (JSON ≤ 64 KB, texto ≤ limites por campo,
   `session_id` filtrado, telefone normalizado, coordenadas válidas, `level`
   em enum). Escapar conteúdo em respostas de texto puro/Telegram (sem HTML).
-- Proteção contra SSRF no Core: URLs de gateway/OpenGate/HermesGate vêm de
-  configuração administrativa, não de requisição do app; não permitir que o
-  app escolha URL arbitrária para o Core acessar.
+- Proteção contra SSRF no Core: URLs de gateway/OpenGate/HermesGate usadas
+  pelo Core vêm de configuração administrativa, não de requisição do app; não
+  permitir que o app escolha URL arbitrária para o Core acessar. No modo
+  endpoint direto, a URL é validada no app e no Core (sem loopback do
+  aparelho/`file://`/redirecionamento aberto), configurada só por cuidador
+  autenticado e auditada.
+- Thin client sem IA local: nenhum arquivo executável/modelo de OpenCode,
+  Hermes, LLM ou runtime de IA no pacote; verificação automatizada de build
+  (tamanho, ausência de binários/modelos) e de que o app só faz chamadas HTTPS
+  aos endpoints configurados (rede bloqueada em teste offline).
 - Sem execução de comandos shell a partir de campos do app/Web; agente só
   executa ferramentas conforme permissões configuradas no Core (no aparelho
   da família, restringir ferramentas no canal mobile/voz quando possível).
@@ -170,10 +205,13 @@ API segura do SO), senhas de terceiros.
 | Sessão de suporte abusada | consentimento explícito do cuidador, expiração ≤ 30 min, escopo só diagnóstico/status, revogável, auditada; sem terminal/SSH no app comum |
 | Vazamento entre famílias no Core hospedado | isolamento por workspace em queries/eventos/backups, testes de autorização por papel, segregação de segredos, revisão de multi-tenancy |
 | Token do bot Telegram/Alexa vazado | segredos só no Core (hospedado ou legado), máscara em UI/logs, rotação documentada, escopo de bot privado, revogação |
+| Token do endpoint remoto de IA direto vazado no aparelho | token write-only no cofre do SO, mascarado em UI/log, ausente de QR/backup/exportação, escopo mínimo, revogação e “Sair e apagar”; preferir Eva Core como proxy |
+| Endpoint remoto de IA falso/sequestrado (URL adulterada) | configuração só por cuidador autenticado + step-up/auditoria; TLS validado; sem redirecionamento arbitrário; aviso e confirmação ao trocar URL; pinned opcional |
+| Aparelho comprometido executando IA local/servindo conteúdo | arquitetura thin client não embute runtime/modelo de IA; sem FFI Go; validação de build e auditoria de dependências; jailbreak/root apenas alertado |
 | Mensagem falsa de socorro (spoof) | classificação local/autenticada, token de dispositivo, `Idempotency-Key`, log/auditoria; alerta só via Core autenticado; contatos veem aparelho/hora |
-| Sobrecarga/abuso de LLM | rate limit, orçamento de tokens, circuit breaker, autenticação; não expor gateway direto |
-| Vazamento de dados de saúde para LLM `:free` | `allow_sensitive=false` por padrão no HermesGate; aviso e opt-in explícito; preferir gateway local/OpenGate |
-| Escuta indevida/microfone | indicador de serviço em primeiro plano, botão para desligar, retenção mínima, sem upload contínuo de áudio |
+| Sobrecarga/abuso de LLM | rate limit, orçamento de tokens, circuit breaker, autenticação; não expor gateway direto na internet; token de endpoint direto limitado/rotativo |
+| Vazamento de dados de saúde para LLM `:free` | `allow_sensitive=false` por padrão no HermesGate e no app em endpoint direto; aviso e opt-in explícito; preferir gateway/OpenGate remoto self-hosted ou Eva Core hospedado |
+| Escuta indevida/microfone | captura só sob demanda com indicador visível/botão para parar, sem serviço contínuo de escuta, retenção mínima, sem upload contínuo de áudio |
 | Localização usada para vigilância | coleta sob demanda/alerta, indicador do SO, histórico curto, botão “parar compartilhamento”/revogar consentimento |
 | Injeção de prompt/texto no agente | canais voz/ajuda não executam ferramentas de shell; prompt de sistema com regras; sanitização de saída para fala/Telegram |
 | Replay/duplicidade de alerta | `Idempotency-Key` + dedupe por `event_id`/janela de tempo + cooldown |
@@ -190,8 +228,9 @@ API segura do SO), senhas de terceiros.
   jurídica definida na QA-09).
 - **Operadores/terceiros:** provedor de hospedagem do Eva Core no modo
   standalone (conforme contrato do operador), provedores de LLM escolhidos
-  (AI-gatiator local, OpenGate local, HermesGate/`hermes` e provedores por
-  trás dos modelos `:free`), Telegram, Matrix, Amazon Alexa e serviços de push
+  (AI-gatiator, OpenGate, HermesGate/`hermes` e provedores por trás dos
+  modelos `:free`, todos executados **fora do celular**), provedor de STT
+  remoto quando habilitado, Telegram, Matrix, Amazon Alexa e serviços de push
   (FCM/APNs).
 - **Titulares:** Dona Zete (usuária principal), pessoas cuidadas de outras
   famílias, cuidadores e contatos de emergência.
@@ -216,9 +255,9 @@ API segura do SO), senhas de terceiros.
   com explicação do que é coletado, por quê, para quem vai, por quanto tempo e
   como revogar.
 - Registrar por finalidade (`lembretes`, `ajuda`, `localizacao_alerta`,
-  `localizacao_background`, `resumo_diario`, `telegram`, `alexa`, `llm`,
-  `alertas_aparelho`) com `ConsentRecord` (documento 04), data/hora, versão,
-  quem registrou e canal.
+  `localizacao_background`, `resumo_diario`, `telegram`, `alexa`,
+  `endpoint_ia_remoto`, `stt_remoto`, `alertas_aparelho`) com `ConsentRecord`
+  (documento 04), data/hora, versão, quem registrou e canal.
 - Para a Dona Zete, registrar em canal assistido pelo cuidador (ex.: leitura
   em voz alta + confirmação no app) e guardar evidência; revisar anualmente
   ou quando mudar provedor/finalidade.
@@ -251,11 +290,13 @@ API segura do SO), senhas de terceiros.
 - HermesGate/`:free` deve ficar **desligado para dados sensíveis** por padrão;
   se o dono optar por usar, mostrar aviso claro no Modo Cuidador e registrar
   consentimento/aceite.
-- Preferir gateways locais/self-hosted (AI-gatiator, OpenGate, HermesGate
-  rodando na casa) e modelos locais para minimizar transferência. No modo
-  standalone hospedado, informar o provedor de hospedagem, região e DPA; o
-  cuidador pode optar pelo modo local/legado avançado se quiser manter tudo
-  em casa.
+- Preferir gateways self-hosted **remotos** (AI-gatiator, OpenGate, HermesGate
+  rodando na casa/host, nunca no celular) e o Eva Core hospedado como proxy
+  autenticado para minimizar exposição. Modelos/IA local no aparelho estão
+  **proibidos** por decisão do dono (QA-16) — não são alternativa de
+  privacidade/offline. No modo standalone hospedado, informar o provedor de
+  hospedagem, região e DPA; o cuidador pode optar pelo modo auto-hospedado
+  remoto ou legado se quiser manter o processamento em casa.
 
 ### 5.6 Incidentes de segurança
 
@@ -272,8 +313,8 @@ API segura do SO), senhas de terceiros.
 |---|---|---|
 | `POST_NOTIFICATIONS` | lembretes/alertas | pedir em contexto; explicar benefício |
 | `SCHEDULE_EXACT_ALARM` / `USE_EXACT_ALARM` | lembrete no horário | declarar finalidade; fallback WorkManager se negado; revisar política Play |
-| `RECORD_AUDIO` | voz/wake word | pedir em contexto; serviço em primeiro plano com notificação; política de foreground service tipo microfone |
-| `FOREGROUND_SERVICE` (+ `microphone`, `location`, `dataSync` conforme versão) | voz/localização/alertas | declarar tipos e justificativa; notificação persistente; Android 14+ exige tipo e permissão |
+| `RECORD_AUDIO` | captura de voz sob demanda (“Falar com a Eva”) | pedir em contexto; mic ativo só durante a interação; sem serviço contínuo de escuta/wake word embutido; sem modelo local |
+| `FOREGROUND_SERVICE` (+ `location`, `dataSync` conforme versão; `microphone` apenas durante sessão de voz ativa) | localização/alertas/sessão de voz curta | declarar tipos e justificativa; notificação visível; Android 14+ exige tipo e permissão; encerrar ao fim da coleta/sessão |
 | `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` | `/loc`, alertas | pedir quando necessário; não coletar em background contínuo |
 | `ACCESS_BACKGROUND_LOCATION` | localização em alerta com app fechado (opcional) | opt-in separado, explicação; Play exige formulário/justificativa |
 | `CALL_PHONE` | ligações em sequência automáticas | runtime + política Play (pode exigir revisão ou usar `ACTION_DIAL` em build pública); distribuição privada evita bloqueio |
@@ -295,8 +336,8 @@ API segura do SO), senhas de terceiros.
 
 ### 6.2 iOS (App Store)
 
-- `NSMicrophoneUsageDescription`: “Para você falar com a Eva.”
-- `NSSpeechRecognitionUsageDescription`: “Para entender o que você fala.”
+- `NSMicrophoneUsageDescription`: “Para você falar com a Eva quando tocar no botão (sem escuta contínua).”
+- `NSSpeechRecognitionUsageDescription`: “Para entender o que você fala (reconhecimento do sistema ou envio seguro ao endpoint configurado).”
 - `NSLocationWhenInUseUsageDescription`: “Para mandar sua localização quando
   você pedir ou pedir ajuda.”
 - `NSLocationAlwaysAndWhenInUseUsageDescription`: somente se background
@@ -331,9 +372,12 @@ API segura do SO), senhas de terceiros.
 - **Matrix:** opcional; `matrix.json` 0600; token/password protegidos; sem
   E2E no bot (documentar); chamada 1:1 atual é só sinalização/convite (sem
   mídia).
-- **OpenGate/HermesGate:** rodar em localhost/tailnet com token; nunca expor
-  na internet; OpenGate executa ferramentas no host (risco alto); HermesGate
-  `:free` não recebe dados sensíveis; logs sem chaves.
+- **OpenGate/HermesGate/endpoint remoto de IA:** rodar no servidor/host
+  remoto (nunca no celular) em localhost/tailnet com token; nunca expor na
+  internet pública; OpenGate executa ferramentas no host (risco alto); no
+  endpoint direto do app, usar HTTPS/Tailnet, Bearer no cofre, sem
+  `X-Auto-Approve` por padrão; HermesGate `:free` não recebe dados sensíveis;
+  logs sem chaves/tokens.
 
 ## 8. Checklist de privacidade/segurança para release
 
@@ -357,7 +401,14 @@ API segura do SO), senhas de terceiros.
       função; exportar/apagar dados testados.
 - [ ] Retenção/expurgo rodando; logs sem PII; áudio temporário apagado.
 - [ ] HermesGate/`:free` bloqueado para dados sensíveis por padrão; aviso no
-      Modo Cuidador.
+      Modo Cuidador; o mesmo bloqueio vale no endpoint direto configurado no app.
+- [ ] App fino sem IA local comprovado no build (sem OpenCode/Hermes/LLM/modelo/
+      runtime/biblioteca de inferência/FFI Go; tamanho/memória/bateria dentro
+      das metas NFR-02); serviço contínuo de microfone ausente.
+- [ ] Endpoint remoto de IA configurado/testado pelo Modo Cuidador com URL
+      validada, token write-only mascarado, ausente de QR/log/backup/exportação
+      e removido em “Sair e apagar”; canal offline/fila de socorro testado com
+      aviso claro.
 - [ ] Privacy Manifest/Data Safety/termos de uso/política de privacidade
       publicados e coerentes com o código.
 - [ ] Plano de resposta a incidentes e contatos definidos.
