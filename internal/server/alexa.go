@@ -337,6 +337,9 @@ func alexaAgentChat(sessionID, text string) (string, error) {
 		if v := strings.TrimSpace(str("alexa_" + k)); v != "" {
 			return v
 		}
+		if k == "gateway" {
+			return resolveGatewayURL(saved, "gateway")
+		}
 		return str(k)
 	}
 	maxCtx := 8000

@@ -314,7 +314,7 @@ func (s *Scheduler) executeTask(task ScheduledTask) (string, error) {
 		json.Unmarshal(cfgData, &savedCfg)
 	}
 
-	gateway, _ := savedCfg["gateway"].(string)
+	gateway := resolveGatewayURL(savedCfg, "gateway")
 	model, _ := savedCfg["model"].(string)
 	apiKey, _ := savedCfg["llm_api_key"].(string)
 	firecrawl, _ := savedCfg["firecrawl"].(string)
