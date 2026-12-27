@@ -23,6 +23,7 @@
 | Campo | Tipo | Observação |
 |---|---|---|
 | `id` | string | ex.: `zete` |
+| `workspace_id` | string | família/workspace (suporte a outras pessoas além da Dona Zete) |
 | `display_name` | string | `Dona Zete` (tratamento) |
 | `full_name` | string | `Maria José` (opcional, restrito) |
 | `birth_date` | date? | opcional |
@@ -39,10 +40,13 @@
 |---|---|---|
 | `id` | string | UUID do dispositivo |
 | `profile_id` | string | FK `Profile` |
+| `workspace_id` | string | família/workspace dono do perfil (isolamento multiusuário) |
 | `platform` | enum | `android` / `ios` |
 | `model` / `os_version` / `app_version` | string | diagnóstico |
 | `name` | string | ex.: `A56 da dona Zete` |
-| `role` | enum | `principal` (Dona Zete) / `cuidador` |
+| `role` | enum | `principal` (pessoa cuidada) / `cuidador` |
+| `management_mode` | enum | `hosted` (padrão standalone) / `local` (serviço/embutido avançado) / `legacy_termux` (A56 atual) |
+| `enrollment_id` | string? | vínculo criado pelo pareamento QR/código |
 | `push_token` | string? | token FCM/APNs (não logar) |
 | `last_seen_at` | timestamp? | |
 | `permissions_json` | object | estado das permissões (sem dados) |
@@ -352,18 +356,96 @@ Representa configuração de LLM no Core (nunca no app):
 
 `id`, `at`, `actor` (`caregiver:<id>`, `device:<id>`, `system`), `action`
 (`reminder.create/update/delete`, `contact.update`, `privacy.export/delete`,
-`consent.grant/revoke`, `gateway.update`, `help.test`), `target`, `result`,
+`consent.grant/revoke`, `gateway.update`, `help.test`, `caregiver.invite/remove`,
+`device.pair/revoke`, `support.start/end`), `target`, `result`,
 `ip_hash`/`request_id`, sem segredos/conteúdo sensível desnecessário.
+
+### 2.14 `Workspace`, conta do cuidador e pareamento
+
+Compatível com o modelo standalone (QA-01 decidida): várias famílias/pessoas
+cuidadas no mesmo Core hospedado, com isolamento por workspace.
+
+**Workspace (família):**
+
+| Campo | Tipo | Observação |
+|---|---|---|
+| `id` | string | UUID |
+| `name` | string | ex.: `Família Zete` |
+| `owner_caregiver_id` | string | proprietário |
+| `plan/status` | string | `ativo`, `suspenso` (operacional, sem dados de pagamento no MVP se não houver) |
+| `created_at` / `updated_at` | timestamp | |
+
+**CaregiverAccount (cuidador autenticado):**
+
+| Campo | Tipo | Observação |
+|---|---|---|
+| `id` | string | UUID |
+| `email` / `phone` | string? | login (um deles obrigatório; nunca expor em log/lista pública) |
+| `auth_methods` | string[] | `otp_email`, `otp_sms`, `password`, `passkey` (MFA opcional) |
+| `mfa_enabled` | bool | padrão recomendado para proprietário |
+| `status` | enum | `ativo`, `convidado`, `removido` |
+| `last_login_at` | timestamp? | |
+| `created_at` / `updated_at` | timestamp | |
+
+**CaregiverMembership:**
+
+| Campo | Tipo | Observação |
+|---|---|---|
+| `id` | string | UUID |
+| `workspace_id` / `caregiver_id` | string | |
+| `role` | enum | `owner` / `caregiver` (máx. 3 cuidadores no MVP; QA-10) |
+| `permissions` | string[] | ex.: `profile.edit`, `reminders.edit`, `contacts.edit`, `channels.edit`, `logs.view`, `privacy.delete` |
+| `invited_by` / `accepted_at` | string / timestamp? | |
+| `revoked_at` | timestamp? | |
+
+**PairingCode:**
+
+| Campo | Tipo | Observação |
+|---|---|---|
+| `id` | string | UUID |
+| `workspace_id` / `profile_id` | string | destino |
+| `created_by` | string | `caregiver:<id>` (ou `system`/Core legado) |
+| `code_hash` | string | só hash do código de 6 dígitos; nunca em claro |
+| `qr_token_hash` | string | hash do token opaco do QR |
+| `expires_at` | timestamp | 10 min |
+| `used_at` / `used_by_device_id` | timestamp? / string? | uso único |
+| `attempts` | int | bloqueia após 5 |
+| `revoked_at` | timestamp? | |
+
+O QR contém apenas endpoint do Core/backend, `pairing_code`/token opaco e
+versão mínima; nunca contém senha, token de bot, chave de LLM ou dados de
+saúde.
+
+**SupportSession (suporte técnico remoto opcional):**
+
+| Campo | Tipo | Observação |
+|---|---|---|
+| `id` | string | UUID |
+| `workspace_id` / `device_id` | string | |
+| `requested_by` / `approved_by` | string | cuidador que pediu/aprovou |
+| `scopes` | string[] | ex.: `diagnostics.read`, `logs.technical.read` (sem terminal) |
+| `expires_at` | timestamp | ≤ 30 min, renovável com nova aprovação |
+| `revoked_at` | timestamp? | |
+| `audit_ref` | string | `AuditLog.id` |
+
+Tailscale/SSH não fazem parte deste modelo de sessão; quando usados em host
+legado/local são ferramenta externa de suporte avançado, sempre com
+autorização explícita e fora do caminho do usuário comum.
 
 ## 3. Armazenamento local (app)
 
-- **Banco:** SQLite criptografado (SQLCipher via `drift`/`sqlcipher_flutter_libs`
-  ou equivalente), chave aleatória 256 bits guardada no Keychain/Keystore.
+- **Banco:** SQLite criptografado no app KMP (SQLCipher com SQLDelight ou Room
+  KMP, conforme decisão de implementação), chave aleatória 256 bits guardada no
+  Keychain/Keystore.
 - **Tabelas mínimas:** `profiles`, `devices_local`, `contacts_cache`,
   `reminders`, `reminder_logs`, `medications`, `incidents`, `incident_events`,
   `location_fixes`, `device_alert_config`, `device_alert_events`,
   `daily_summaries`, `conversations`, `messages`, `outbox`, `consents`,
-  `audit_log`, `kv_meta` (versões/etags).
+  `audit_log`, `caregiver_session_meta` (só metadados; tokens no cofre),
+  `update_state`, `support_session_cache`, `kv_meta` (versões/etags).
+- **Modo de gestão local:** `management_mode` (`hosted`, `local`,
+  `legacy_termux`) e `core_url` descoberto no pareamento ficam em
+  `kv_meta`/config cifrada; o usuário comum nunca digita URL ou token.
 - **Arquivos temporários:** áudio gravado em diretório temporário privado,
   apagado após envio/transcrição ou em até 24 h; nunca em pasta pública.
 - **Backup:** excluir dados sensíveis de backup automático não criptografado
@@ -372,10 +454,14 @@ Representa configuração de LLM no Core (nunca no app):
 
 ## 4. Armazenamento no Eva Core
 
-### 4.1 Compatibilidade com arquivos atuais
+### 4.1 Compatibilidade com arquivos atuais e modo hospedado
 
-O Core deve continuar lendo/gravando os arquivos existentes para não quebrar
-o EVA em Termux/Web:
+No **modo standalone padrão (Core hospedado)**, a fonte de verdade é o banco
+relacional do operador, particionado por `workspace_id`/`profile_id` (contas,
+cuidadores, dispositivos, pareamento, suporte, auditoria, retenção) com
+segredos em cofre/arquivo `0600` e isolamento entre famílias. Os arquivos
+abaixo continuam sendo lidos/gravados no **modo legado/Termux** (A56 atual) e
+no **modo local/avançado**, para não quebrar o EVA em Termux/Web:
 
 | Arquivo | Uso | Migração/nota |
 |---|---|---|
@@ -392,9 +478,11 @@ o EVA em Termux/Web:
 ### 4.2 Modelo relacional recomendado no Core (SQLite/Postgres)
 
 Para a API Mobile v1, recomenda-se um banco relacional (SQLite no aparelho/host
-pequeno, Postgres se houver hospedagem) com tabelas espelhando as entidades
-acima, e **adaptadores de compatibilidade** que leem/escrevem os JSONs
-existentes durante a transição. Regras:
+pequeno/legado, Postgres no Core hospedado multiusuário) com tabelas
+espelhando as entidades acima — incluindo `workspaces`, `caregiver_accounts`,
+`caregiver_memberships`, `pairing_codes` e `support_sessions` — e
+**adaptadores de compatibilidade** que leem/escrevem os JSONs existentes no
+modo local/legado. Regras:
 
 1. Toda escrita via API Mobile v1 atualiza o banco e os arquivos de
    compatibilidade na mesma transação lógica (ou job idempotente de outbox).
@@ -420,6 +508,9 @@ existentes durante a transição. Regras:
 | Conversas | 90 dias ou limite de tamanho | sim |
 | Logs técnicos | 30 dias, sem PII/token | sim |
 | Consentimentos/auditoria | 5 anos após revogação (obrigação legal) | não |
+| Códigos de pareamento | 24 h após expiração/uso (depois só hash/auditoria) | não |
+| Contas de cuidador e sessões | enquanto ativas + 90 dias após remoção (auditoria) | sim |
+| Sessões de suporte | 30 dias de trilha (metadados), expiram em ≤ 30 min | não |
 
 Expurgo deve rodar diariamente no Core e no app (job local idempotente) e
 respeitar pedidos de exclusão LGPD (ver documento 07).

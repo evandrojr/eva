@@ -4,16 +4,16 @@
 
 | Camada | O que testar | Ferramentas sugeridas |
 |---|---|---|
-| Unitário (Dart) | classificador de ajuda, parser de confirmação, cálculo de próxima execução/corte 21h/janela de datas, histerese/cooldown de bateria/parado, resumo diário, sanitização de fala, fila offline/idempotência, clientes HTTP (mock) | `flutter test`, `mockito`/`http_mock_adapter` |
-| Contrato | JSONs da API Mobile v1, compatibilidade com `ScheduledTask`/`HelpLogEntry`, erros padronizados, OpenGate/HermesGate fake | fixtures JSON + testes de schema + servidor fake |
-| Widget/UI | fluxos Dona Zete/Cuidador, textos pt-BR, estados de permissão/erro, acessibilidade (semântica, tamanho de alvo, contraste) | `flutter_test`, `golden_toolkit` (opcional), `accessibility_tools` |
-| Integração Android | AlarmManager/WorkManager, notificações, TTS/STT, foreground service, SMS/telefone (emulador com simulação), GPS fake, boot, battery/motion | emulador Android API 29/33/34/35, aparelho real A56 (SM-A566E) |
-| Integração iOS | notificações locais agendadas, BGTask (quando o sistema agendar), AVSpeech, CLLocationManager simulada (GPX), Shortcuts/App Intents, call/SMS assistance (simulador/iPhone real) | Xcode Simulator iOS 16/17/18 + iPhone real |
-| Ponta a ponta | app ↔ Eva Core fake/real em dry-run ↔ Telegram de teste ↔ gateway fake; alertas sem contatos reais | ambiente de teste com bot Telegram de teste e números fictícios; nunca acionar 192 |
+| Unitário (Kotlin comum) | classificador de ajuda, parser de confirmação, cálculo de próxima execução/corte 21h/janela de datas, histerese/cooldown de bateria/parado, resumo diário, sanitização de fala, fila offline/idempotência, clientes HTTP (mock) | `./gradlew :shared:jvmTest` / `allTests`, Kotlin Coroutines Test, Ktor MockEngine/MockK |
+| Contrato | JSONs da API Mobile v1, compatibilidade com `ScheduledTask`/`HelpLogEntry`, erros padronizados, OpenGate/HermesGate fake, pareamento/contas/sync remota | fixtures JSON + testes de schema + servidor fake + `httptest` no Go |
+| UI (Compose Multiplatform) | fluxos Dona Zete/Cuidador/onboarding, textos pt-BR, estados de permissão/erro, acessibilidade (semântica, tamanho de alvo, contraste) | Compose UI Test (`androidComposeTestRule`, `runComposeUiTest`), screenshot/golden quando disponível |
+| Integração Android | AlarmManager/WorkManager, notificações, TTS/STT, foreground service, SMS/telefone (emulador com simulação), GPS fake, boot, battery/motion, atualização de APK | emulador Android API 29/33/34/35, aparelho real A56 (SM-A566E) |
+| Integração iOS | notificações locais agendadas, BGTask (quando o sistema agendar), AVSpeech, CLLocationManager simulada (GPX), Shortcuts/App Intents, call/SMS assistance (simulador/iPhone real), camada Swift fina | Xcode Simulator iOS 16/17/18 + iPhone real |
+| Ponta a ponta | app ↔ Eva Core hospedado fake/real em dry-run ↔ Telegram de teste ↔ gateway fake; alertas sem contatos reais; modo legado/Termux | ambiente de teste com bot Telegram de teste e números fictícios; nunca acionar 192 |
 | Acessibilidade | TalkBack/VoiceOver, fonte 200%, contraste, fluxo só com leitor de tela | Android Accessibility Scanner, Xcode Accessibility Inspector, teste manual com usuária/piloto |
-| Segurança | token não aparece em log/resposta, TLS, cofre, SQLite cifrado, revogação, rate limit, idempotência, permissões negadas | testes automatizados + revisão manual/pen test leve |
+| Segurança | token não aparece em log/resposta, TLS, cofre, SQLite cifrado, revogação, rate limit, idempotência, permissões negadas, isolamento por workspace, OTP/MFA, sessão de suporte | testes automatizados + revisão manual/pen test leve |
 | Bateria/desempenho | consumo do serviço de voz/GPX/background, latência de TTS/alerta, cold start | Android Battery Historian/Perfetto, Xcode Instruments |
-| Regressão de paridade | mesmos casos de `classify_test.go` e `reminder_test.go` no app e no Core | tabela de vetores compartilhada (`fixtures/help_vectors.json`, `fixtures/reminder_vectors.json`) |
+| Regressão de paridade | mesmos casos de `classify_test.go` e `reminder_test.go` no app (Kotlin) e no Core Go | tabela de vetores compartilhada (`fixtures/help_vectors.json`, `fixtures/reminder_vectors.json`) |
 
 ### 1.1 Regras de ouro para testes perigosos
 
@@ -32,19 +32,59 @@
 > critérios marcados `[Android]`/`[iOS]` valem para a plataforma indicada;
 > quando divergirem, o comportamento específico está descrito.
 
-### AC-01 — Instalação, pareamento e permissões (FR-01)
+### AC-01 — Instalação standalone, pareamento e permissões (FR-01)
 
-- [ ] AC-01.1 No primeiro uso, o app abre em português do Brasil, explica o
-      consentimento e só avança após aceite registrado (`ConsentRecord`).
-- [ ] AC-01.2 Pareamento com código válido cria `device_id` e tokens;
+- [ ] AC-01.1 Instalação em Android/iOS por loja/APK (ou simulador) abre em
+      pt-BR com onboarding guiado; em nenhuma tela do fluxo comum aparecem
+      Termux, terminal, scripts, SSH, URL ou token; conclusão em ≤ 5 min por
+      usuário comum.
+- [ ] AC-01.2 No primeiro uso, o app explica o consentimento em linguagem
+      simples e só avança após aceite registrado (`ConsentRecord`).
+- [ ] AC-01.3 O cuidador autenticado gera QR + código de 6 dígitos; escanear
+      ou digitar o código cria `device_id`, tokens e carrega perfil/rotina;
       código expirado/errado retorna erro claro e bloqueia após 5 tentativas.
-- [ ] AC-01.3 Tokens ficam no Keychain/Keystore e não aparecem em logs,
-      backups ou `SharedPreferences`/`UserDefaults`.
-- [ ] AC-01.4 Negar notificação/microfone/localização não fecha o app; cada
-      função mostra o que falta e o Modo Cuidador lista o estado da permissão.
-- [ ] AC-01.5 “Sair e apagar” remove banco local, arquivos temporários e
+- [ ] AC-01.4 Tokens ficam no Keychain/Keystore e não aparecem em logs,
+      backups ou `SharedPreferences`/`UserDefaults`; QR não contém segredos
+      nem dados de saúde.
+- [ ] AC-01.5 Negar notificação/microfone/localização não fecha o app; cada
+      permissão é explicada em cartão passo a passo com “Permitir”/“Agora não”,
+      a função degrada e o Modo Cuidador lista o estado da permissão.
+- [ ] AC-01.6 “Sair e apagar” remove banco local, arquivos temporários e
       tokens, e o Core marca o dispositivo como revogado; novas chamadas com
       os tokens antigos retornam `401/403`.
+
+### AC-16 — Distribuição, atualização automática e suporte (FR-16)
+
+- [ ] AC-16.1 Build Android assinado (AAB/APK) e iOS (TestFlight) instalam e
+      atualizam pelo canal da loja sem pedir Termux/terminal/scripts/SSH.
+- [ ] AC-16.2 Em APK sideload, o verificador de atualização avisa “Nova versão
+      disponível”, atualiza assinado em ≤ 2 toques e preserva lembretes,
+      contatos, contas e consentimentos após migração.
+- [ ] AC-16.3 O backend hospedado é provisionado automaticamente no onboarding
+      do cuidador; o app descobre o endpoint pelo QR/código e não pede URL,
+      token, Docker, script ou variável de ambiente.
+- [ ] AC-16.4 “Preciso de ajuda” exporta diagnóstico sem PII/segredos e a
+      sessão de suporte temporária expira em ≤ 30 min, é revogável, auditada
+      e não expõe terminal/SSH.
+- [ ] AC-16.5 O app continua pareando e funcionando com o Eva Core legado no
+      A56 (Termux) via `/api/v1`, selecionado em “Avançado/Legado”, sem
+      alterar o fluxo comum do usuário standalone.
+
+### AC-17 — Conta do cuidador e configuração remota (FR-17)
+
+- [ ] AC-17.1 O cuidador cria/entra na conta por OTP/senha, ativa MFA quando
+      disponível, convida até 3 cuidadores e remove acesso; sessões removidas
+      deixam de funcionar (`401/403`).
+- [ ] AC-17.2 O cuidador altera remédios/contatos/alertas em outro aparelho
+      autenticado e o aparelho da pessoa cuidada sincroniza por HTTPS comum,
+      sem Tailscale/SSH/VPN, com auditoria e `version`/`ETag`.
+- [ ] AC-17.3 Isolamento por workspace/família: um cuidador de uma família não
+      lista, lê nem altera dispositivos/remédios/logs de outra família.
+- [ ] AC-17.4 Ações administrativas (revogar dispositivo, remover cuidador,
+      apagar dados, editar canais) exigem step-up e geram `AuditLog`.
+- [ ] AC-17.5 Remover/revogar cuidador ou dispositivo invalida tokens e
+      comanda limpeza segura no app ao reconectar; Tailscale/SSH não aparecem
+      como requisito no fluxo comum.
 
 ### AC-02 — Perfil e rotina (FR-02)
 
@@ -295,17 +335,21 @@
 
 | Ambiente | Uso |
 |---|---|
-| Android emulador API 29 (Android 10), API 33 (13), API 34/35 | matriz de permissões/notificações/foreground service |
-| Android real A56 (SM-A566E) — referência do EVA atual | testes de voz, TTS, volume, Telegram, GPS, bússola de chamadas, bateria |
-| iPhone físico suportado (iOS 16+) + Simulador | notificações locais, TTS, localização GPX, Shortcuts, limitações de call/SMS |
-| Eva Core fake (servidor HTTP local) | contratos, falhas 401/429/5xx/timeout, fallback de gateways |
+| Android emulador API 29 (Android 10), API 33 (13), API 34/35 | matriz de permissões/notificações/foreground service; alvo primário do MVP |
+| Android real A56 (SM-A566E) — referência do EVA atual | testes de voz, TTS, volume, Telegram, GPS, bússola de chamadas, bateria, atualização de APK |
+| iPhone físico suportado (iOS 16+) + Simulador | fase posterior: notificações locais, TTS, localização GPX, Shortcuts, limitações de call/SMS |
+| Eva Core hospedado fake (servidor HTTP local) | contratos, contas/papéis, pareamento, sync remota, falhas 401/429/5xx/timeout, fallback de gateways |
 | Eva Core real em `dry_run` | integração ponta a ponta com Telegram de teste e gateway fake/local |
+| Eva Core legado no A56 (Termux) | compatibilidade do modo legado/avançado, pareamento por código/QR e suporte remoto |
 | Gateway fake (OpenAI/OpenGate/HermesGate) | fallback, SSE, modelos `:free`, timeouts |
 | TalkBack + VoiceOver + Accessibility Scanner/Inspector | acessibilidade |
 
 ## 5. Critério de saída do MVP
 
-Todos os `AC` acima para Android e iOS (com adaptações explícitas), zero P0/P1
-abertos em segurança/privacidade, testes unitários ≥ 80% nas regras de
-negócio, roteiro de teste manual executado em pelo menos um Android real e um
-iPhone real, e aprovação da família no piloto assistido.
+Todos os `AC` acima para **Android** (alvo primário do MVP, com adaptações
+explícitas) e preparação/validação equivalente de **iOS** na fase seguinte,
+zero P0/P1 abertos em segurança/privacidade, testes unitários ≥ 80% nas regras
+de negócio, roteiro de teste manual executado em pelo menos um Android real
+(com iOS real validado antes de liberar iOS), conclusão do onboarding
+standalone sem Termux/terminal/SSH por usuário comum, e aprovação da família no
+piloto assistido.

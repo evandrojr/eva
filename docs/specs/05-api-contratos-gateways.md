@@ -2,14 +2,22 @@
 
 ## 1. Convenções gerais
 
-- **Base URL:** `https://<eva-core>/api/v1` (via Tailnet/TLS privado ou domínio
-  próprio; nunca expor Web UI/terminal).
+- **Base URL:** `https://<eva-core>/api/v1`. No **modo standalone padrão**
+  aponta para o Eva Core **hospedado** (serviço gerenciado) e o endpoint é
+  descoberto pelo QR/código de pareamento — o usuário comum nunca digita URL.
+  No modo avançado/legado pode apontar para host da família/A56 via HTTPS com
+  certificado válido ou Tailnet; nunca expor Web UI/terminal.
 - **Formato:** JSON UTF-8; campos em `snake_case`; datas em ISO 8601 com
   offset; IDs string; erros padronizados.
-- **Autenticação:** `Authorization: Bearer <device_access_token>` (JWT ou
-  token opaco) + `X-Device-Id: <device_id>`. Tokens de dispositivo têm escopo
-  (`mobile:read`, `mobile:write`, `mobile:help`, `mobile:location`,
+- **Autenticação de dispositivo:** `Authorization: Bearer <device_access_token>`
+  (JWT ou token opaco) + `X-Device-Id: <device_id>`. Tokens de dispositivo têm
+  escopo (`mobile:read`, `mobile:write`, `mobile:help`, `mobile:location`,
   `mobile:admin`) e podem ser revogados no Core. Comparação em tempo constante.
+- **Autenticação do cuidador remoto:** `Authorization: Bearer <caregiver_session_token>`
+  (sessão de conta, separada do token de dispositivo) + escopo derivado do
+  papel (`caregiver:read`, `caregiver:config`, `caregiver:admin`) e step-up
+  (reautenticação/OTP) para ações administrativas. Tokens de dispositivo não
+  acessam contas de outras famílias; isolamento por `workspace_id`.
 - **Idempotência:** `Idempotency-Key` obrigatório em `POST` de efeito externo
   (incidente, localização de alerta, resumo, sync de lembrete). Reenvio com a
   mesma chave devolve o mesmo resultado (`200/201`), não duplica.
@@ -39,15 +47,15 @@ dispositivo revogado, `404` não encontrado, `409` conflito de versão,
 
 ## 2. API Mobile Eva v1
 
-### 2.1 Saúde e pareamento
+### 2.1 Saúde, pareamento e conta do cuidador
 
 | Método | Caminho | Descrição |
 |---|---|---|
-| `GET` | `/api/v1/health` | status público mínimo: `{status:"ok", version, time}` (sem segredos) |
-| `POST` | `/api/v1/auth/pair` | pareia dispositivo com código temporário ou token de pareamento |
+| `GET` | `/api/v1/health` | status público mínimo: `{status:"ok", version, time, min_app_version?}` (sem segredos) |
+| `POST` | `/api/v1/auth/pair` | pareia dispositivo com código temporário/QR gerado pelo cuidador (ou Core legado) |
 | `POST` | `/api/v1/auth/refresh` | renova access token com refresh token |
 | `POST` | `/api/v1/auth/logout` | revoga o dispositivo/tokens e apaga sessão local |
-| `GET` | `/api/v1/device` | dados do dispositivo, permissões reportadas, versão do app |
+| `GET` | `/api/v1/device` | dados do dispositivo, permissões reportadas, versão do app, `management_mode` |
 | `PATCH` | `/api/v1/device` | atualiza `name`, `push_token`, `permissions_json`, `app_version` |
 
 **`POST /api/v1/auth/pair`**
@@ -55,8 +63,9 @@ dispositivo revogado, `404` não encontrado, `409` conflito de versão,
 ```json
 {
   "pairing_code": "482913",
+  "qr_token": null,
   "device": {
-    "name": "A56 da dona Zete",
+    "name": "Celular da Dona Zete",
     "platform": "android",
     "model": "SM-A566E",
     "os_version": "15",
@@ -70,7 +79,9 @@ Resposta `200`:
 ```json
 {
   "device_id": "0c7f...",
+  "workspace_id": "ws_...",
   "profile_id": "zete",
+  "management_mode": "hosted",
   "access_token": "eva_at_...",
   "refresh_token": "eva_rt_...",
   "expires_in": 3600,
@@ -81,17 +92,78 @@ Resposta `200`:
     "auto_sms": true,
     "background_location": true,
     "alexa": true,
-    "daily_summary": true
+    "daily_summary": true,
+    "remote_caregiver": true
   }
 }
 ```
 
-- O código de pareamento é gerado no Modo Cuidador/Core via `POST /api/v1/admin/pairing-codes`
-  (escopo `mobile:admin`), expira em 10 min, uso único, e pode ser exibido
-  como QR. Em redes domésticas privadas, o dono pode ainda configurar um
-  token estático `EVA_MOBILE_TOKEN` via variável de ambiente do Core
-  (equivalente ao padrão `EVA_ALEXA_TOKEN`).
+**QR de pareamento (conteúdo mínimo):**
+
+```json
+{
+  "v": 1,
+  "core_url": "https://eva.example.app",
+  "pairing_code": "482913",
+  "qr_token": "evapair_...",
+  "expires_at": "2026-12-27T11:10:00-03:00"
+}
+```
+
+- O código/QR é gerado pelo **cuidador autenticado** em
+  `POST /api/v1/workspaces/{workspace_id}/pairing-codes` (ou pelo Core legado
+  em `POST /api/v1/admin/pairing-codes`, escopo `mobile:admin`), expira em
+  10 min, é de uso único e pode ser exibido como QR. No app, o usuário comum
+  escaneia ou digita os 6 dígitos; o `core_url`/`qr_token` são preenchidos
+  automaticamente.
+- O QR nunca contém senha, token de bot, chave de LLM ou dados de saúde.
 - Falha/expiração: `401 invalid_pairing_code`; bloquear após 5 tentativas.
+- O `POST /api/v1/auth/pair` devolve apenas credenciais de dispositivo com
+  escopo mínimo; a conta do cuidador não é criada nem logada no aparelho da
+  pessoa cuidada (o cuidador pode desbloquear o Modo Cuidador local por
+  PIN/biometria, e opcionalmente logar a própria conta se for o mesmo dono).
+
+**Conta do cuidador e configuração remota (standalone primeiro):**
+
+| Método | Caminho | Descrição |
+|---|---|---|
+| `POST` | `/api/v1/caregiver/auth/register` | cria conta (e-mail/telefone; envia OTP/verificação) |
+| `POST` | `/api/v1/caregiver/auth/otp/request` | envia/reenvia código de login |
+| `POST` | `/api/v1/caregiver/auth/verify` | valida OTP e cria sessão (access+refresh) |
+| `POST` | `/api/v1/caregiver/auth/login` | login por senha/passkey (se habilitado) |
+| `POST` | `/api/v1/caregiver/auth/refresh` / `/logout` | renova/encerra sessão do cuidador |
+| `GET/POST` | `/api/v1/workspaces` | lista/cria família (workspace) |
+| `GET/PATCH` | `/api/v1/workspaces/{id}` | dados/ajustes da família |
+| `GET/POST` | `/api/v1/workspaces/{id}/members` | lista/convida cuidadores (papel `owner`/`caregiver`) |
+| `PATCH/DELETE` | `/api/v1/workspaces/{id}/members/{member_id}` | altera papel/remove acesso |
+| `GET/POST` | `/api/v1/workspaces/{id}/profiles` | lista/cria perfis de pessoas cuidadas |
+| `POST` | `/api/v1/workspaces/{id}/pairing-codes` | gera QR/código de pareamento para um perfil |
+| `GET` | `/api/v1/devices` / `/api/v1/workspaces/{id}/devices` | dispositivos pareados/status/último contato |
+| `POST` | `/api/v1/devices/{id}/revoke` | revoga dispositivo/tokens |
+| `POST` | `/api/v1/support/sessions` / `GET /{id}` / `DELETE /{id}` | sessão de suporte temporária (≤ 30 min, auditada) |
+
+- Todas as rotas de configuração remota exigem sessão de cuidador com
+  permissão no workspace e device alvo autorizado; o isolamento por
+  `workspace_id` é verificado em toda consulta.
+- Ações administrativas (remover cuidador, revogar dispositivo, apagar dados,
+  mexer em canais/gateways) exigem passo de reautenticação (`step_up`) e
+  gravam `AuditLog`.
+- Tailscale/SSH não são rotas desta API e não aparecem no caminho do usuário
+  comum; sessões de suporte expõem apenas diagnóstico/status e nunca terminal.
+
+### 2.1.1 Configuração remota e sincronização
+
+- O cuidador remoto usa os mesmos endpoints `/profile`, `/reminders`,
+  `/contacts`, `/settings/*`, `/channels/*`, `/gateways/*`, `/device-alerts/*`
+  com sessão de cuidador + `X-Workspace-Id`/`X-Profile-Id` (ou escopo no
+  token); o aparelho da pessoa cuidada usa token de dispositivo.
+- Alterações incrementam `version` e `updated_at`; o aparelho sincroniza por
+  `GET ...?since=`/`If-None-Match` e recebe `config_changed` por SSE/polling/
+  push. Conflitos seguem last-write-wins por campo com log de auditoria.
+- O modo legado/Termux mantém os mesmos endpoints `/api/v1` (sem exigir
+  Tailscale obrigatório nem conta de cuidador hospedada); o pareamento pode ser
+  feito por QR/código do Core legado e o app mostra
+  `management_mode: "legacy_termux"` no diagnóstico avançado.
 
 ### 2.2 Perfil, consentimento e configuração
 
@@ -428,9 +500,11 @@ Resposta nunca devolve o token; `masked_token` no máximo
 
 ## 3. Compatibilidade com endpoints internos existentes
 
-Os endpoints atuais do EVA Go continuam existindo para Web UI/scripts/testes
-no aparelho/host, mas **não devem ser expostos diretamente à internet** nem
-usados pelo app como API pública:
+Os endpoints atuais do EVA Go continuam existindo nos modos **legado/Termux**
+(A56 atual) e **local/avançado** para Web UI/scripts/testes no aparelho/host,
+mas **não devem ser expostos diretamente à internet** nem usados pelo app como
+API pública. No **Core hospedado padrão** eles não fazem parte do produto
+standalone; o app nunca depende deles:
 
 | Endpoint atual | Uso atual | Como a API Mobile v1 se relaciona |
 |---|---|---|
@@ -449,6 +523,11 @@ usados pelo app como API pública:
 ## 4. Integração com OpenGate, HermesGate e gateway OpenAI-compatível
 
 ### 4.1 Camada de roteamento no Eva Core
+
+No modo standalone padrão, a configuração de gateways/chaves fica no **Core
+hospedado** e é editada pelo cuidador autenticado (com aviso de privacidade e
+`allow_sensitive=false` por padrão); no modo local/legado, fica em
+`~/.eva/config.json` do host. Em ambos, o app nunca recebe chaves.
 
 ```
 chatRequest(session, channel, purpose)
@@ -592,4 +671,7 @@ Base: `hermesgate_url` (padrão `http://127.0.0.1:2212`), token
 - Respostas incluem `X-Eva-Core-Version`; app registra e bloqueia funções
   incompatíveis com mensagem clara no modo Cuidador.
 - Testes de contrato em `docs/specs`/`contract/` (fixtures JSON) devem rodar
-  contra servidor fake e contra o Core real em modo teste/dry-run.
+  contra servidor fake e contra o Core real em modo teste/dry-run, cobrindo
+  tanto o **Core hospedado** (conta do cuidador, pareamento, sync remoto)
+  quanto o **modo legado/Termux** (pareamento por código/QR do Core) com o
+  mesmo `/api/v1`.

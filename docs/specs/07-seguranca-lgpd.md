@@ -2,9 +2,10 @@
 
 ## 1. Escopo e princípios
 
-Este documento cobre a Eva Mobile (Flutter Android/iOS) e a API Mobile v1 do
-Eva Core, incluindo dados de saúde, localização, áudio, contatos e
-credenciais. Regras obrigatórias:
+Este documento cobre a Eva Mobile (Kotlin Multiplatform + Compose
+Multiplatform no Android e iOS, com camada fina nativa iOS) e a API Mobile v1
+do Eva Core Go, incluindo dados de saúde, localização, áudio, contatos,
+contas de cuidador e credenciais. Regras obrigatórias:
 
 1. **Privacidade por padrão:** nada de coleta contínua em background; localização
    sob demanda/alerta; áudio bruto temporário; nenhum envio a terceiros sem
@@ -19,8 +20,13 @@ credenciais. Regras obrigatórias:
 4. **Titular no centro:** consentimento compreensível, possibilidade de
    revogar, exportar e apagar; a Dona Zete é informada em linguagem simples.
 5. **Sem segredos no cliente:** chaves de LLM, tokens de bot Telegram/Alexa e
-   senhas de Matrix ficam no Eva Core; o app recebe apenas token de dispositivo
-   e dados necessários para operar offline.
+   senhas de Matrix ficam no Eva Core (hospedado por padrão no modo standalone,
+   ou local/legado); o app recebe apenas token de dispositivo, sessão do
+   cuidador quando aplicável e dados necessários para operar offline.
+6. **Instalação simples também é requisito de segurança:** usuário comum não
+   instala Termux, não abre terminal, não usa SSH e não cola tokens/URLs; o
+   pareamento é por QR/código de uso único gerado pelo cuidador autenticado, e
+   atualizações vêm da loja ou de APK assinado.
 
 ## 2. Classificação dos dados
 
@@ -30,7 +36,7 @@ credenciais. Regras obrigatórias:
 | Localização | latitude/longitude/precisão/fonte/horário | Sensível/pessoal | app + Core; enviada a Telegram/Matrix no `/loc`/alerta | consentimento específico; execução de pedido de ajuda |
 | Áudio de voz | gravação do pedido de ajuda/recado | Sensível | temporário no app; enviado ao Core/Telegram quando alerta | consentimento; segurança da titular; apagado após uso/retenção curta |
 | Contatos de emergência | nome, telefone, ordem, `pending` | Pessoal de terceiros | Core + cache do app (cifrado) | legítimo interesse/consentimento do contato; proteção vital |
-| Credenciais | tokens de dispositivo, token Telegram/Alexa, chaves LLM/OpenGate/HermesGate | **Crítico** | cofre do SO (app) e Core (arquivo 0600/env) | segurança/execução |
+| Credenciais | tokens de dispositivo, sessão/conta do cuidador, token Telegram/Alexa, chaves LLM/OpenGate/HermesGate | **Crítico** | cofre do SO (app), Core hospedado (cofre/segredo gerenciado) ou host legado (arquivo 0600/env) | segurança/execução |
 | Conversas | mensagens texto/voz com o agente | Pessoal (pode conter saúde) | app + Core + provedor LLM escolhido | prestação do serviço; consentimento/transparência |
 | Alertas do aparelho | bateria, inatividade, movimentação | Pessoal | app + Core | cuidado; consentimento |
 | Metadados técnicos | versão, modelo, logs, latência, erros | Pessoal mínimo | app/Core | segurança/observabilidade; retenção curta |
@@ -48,8 +54,12 @@ API segura do SO), senhas de terceiros.
 - TLS 1.2+ obrigatório entre app ↔ Eva Core e Core ↔ gateways/Telegram/Matrix;
   validar certificado e hostname; `InsecureSkipVerify` proibido em produção
   (apenas dev com flag explícita e aviso visível).
-- Rede privada (Tailscale/WireGuard) ou HTTPS público com certificado válido e
-  reverse proxy; Web UI/terminal/arquivos nunca expostos.
+- **Padrão standalone:** app ↔ **Eva Core hospedado** por HTTPS público com
+  certificado válido e reverse proxy; endpoint vem do QR de pareamento, sem
+  digitação de URL/token pelo usuário. Web UI/terminal/arquivos nunca expostos.
+- **Modo avançado/legado:** host da família/A56 via HTTPS privado com
+  certificado válido ou Tailscale/WireGuard; Tailscale/SSH ficam restritos a
+  suporte avançado e não são requisito de instalação/uso/configuração remota.
 - Pinning de certificado opcional no app (avaliar risco de rotação; não
   obrigatório no MVP se certificado público/Tailnet).
 - Headers de segurança no Core: HSTS (quando HTTPS público), `Cache-Control:
@@ -58,21 +68,34 @@ API segura do SO), senhas de terceiros.
 
 ### 3.2 Autenticação e autorização
 
-- Pareamento por código de uso único/curto (10 min, 5 tentativas) ou token
-  estático de ambiente `EVA_MOBILE_TOKEN` em instalação doméstica; guardar
-  apenas hash do código/token no Core.
-- Tokens de dispositivo: aleatórios ≥ 256 bits (ou JWT assinado com segredo
-  do Core), `expires_in` curto (ex.: 1 h), refresh token rotativo revogável,
-  escopo mínimo (`mobile:read`, `mobile:write`, `mobile:help`,
-  `mobile:location`, `mobile:admin`), `X-Device-Id` vinculado ao token.
+- **Conta do cuidador (standalone):** cadastro/login por e-mail/telefone com
+  OTP de uso único ou senha forte + verificação; MFA disponível (recomendada
+  para proprietário); sessões com refresh rotativo, detecção de reuso,
+  revogação individual e por dispositivo; senhas com hash forte (Argon2id/bcrypt)
+  quando aplicável; nunca logar credenciais/OTP.
+- **Pareamento:** código/QR de uso único gerado pelo cuidador autenticado (ou
+  pelo Core legado no modo avançado), expira em 10 min, 5 tentativas, guardar
+  apenas hash; QR contém somente endpoint, código/token opaco e versão
+  mínima. O aparelho pareado recebe token de dispositivo com escopo mínimo
+  (`mobile:read`, `mobile:write`, `mobile:help`, `mobile:location`,
+  `mobile:admin` só quando necessário), vinculado a `X-Device-Id` e
+  `workspace_id`.
+- **Papéis e isolamento:** `owner`/`caregiver` com permissões explícitas;
+  isolamento obrigatório por `workspace_id`/`profile_id` em toda consulta e
+  evento; convidar/remover cuidadores, revogar dispositivo e apagar dados
+  exigem step-up (reautenticação/OTP) e geram auditoria.
+- **Sessão de suporte:** temporária (≤ 30 min), consentida pelo cuidador,
+  revogável, auditada, com escopo apenas de diagnóstico/status; nunca expõe
+  terminal/SSH. Tailscale/SSH só em host legado/local como opção avançada.
 - Revogação por dispositivo no Core invalida refresh/access tokens e comanda
-  limpeza segura no app quando ele conectar.
-- Comparação de tokens em tempo constante; rate limit por IP + dispositivo;
-  log com `request_id`, sem token; scrub de token em mensagens de erro
-  (Telegram `bot<token>`, Bearer etc.).
-- Endpoints administrativos (`/api/v1/admin/*`, gateway config, privacy
-  delete) exigem escopo `mobile:admin` e, idealmente, confirmação por PIN
-  reautenticado no app (step-up).
+  limpeza segura no app quando ele conectar; remoção de cuidador invalida
+  todas as sessões dele.
+- Comparação de tokens em tempo constante; rate limit por IP + conta +
+  dispositivo; log com `request_id`, sem token; scrub de token em mensagens
+  de erro (Telegram `bot<token>`, Bearer, OTP etc.).
+- Endpoints administrativos (`/api/v1/admin/*`, workspace/members, gateway
+  config, privacy delete) exigem sessão de cuidador/papel adequado e step-up
+  (reautenticação/OTP/PIN no app).
 
 ### 3.3 Armazenamento no app
 
@@ -93,10 +116,16 @@ API segura do SO), senhas de terceiros.
 
 ### 3.4 Armazenamento no Eva Core
 
-- Arquivos `~/.eva/*.json` com permissão `0600` quando contêm segredos/dados
-  sensíveis (`telegram.json`, `matrix.json`, `help.json`, `help_log.json`,
-  `config.json`, `device_alert.json`); diretório `~/.eva` `0700`.
-- Se o Core usar banco relacional, credenciais em variável de ambiente/arquivo
+- **Core hospedado (padrão standalone):** banco relacional com isolamento
+  lógico por `workspace_id` e verificação obrigatória em toda consulta;
+  credenciais/segredos em cofre gerenciado ou arquivo `0600` fora do
+  repositório; backups cifrados; segregação de ambientes (produção/teste);
+  retenção/expurgo por workspace; logs sem PII/segredos. Operador/fornecedor
+  de hospedagem entra como operador na LGPD (ver 5.5).
+- **Modo local/legado:** arquivos `~/.eva/*.json` com permissão `0600` quando
+  contêm segredos/dados sensíveis (`telegram.json`, `matrix.json`,
+  `help.json`, `help_log.json`, `config.json`, `device_alert.json`);
+  diretório `~/.eva` `0700`; credenciais em variável de ambiente/arquivo
   `0600`, backups cifrados.
 - Logs: rotação, sem tokens/chaves, transcrição apenas quando indispensável e
   com retenção curta/pseudonimização; nunca logar corpo completo de chat/áudio
@@ -117,11 +146,15 @@ API segura do SO), senhas de terceiros.
 - Sem execução de comandos shell a partir de campos do app/Web; agente só
   executa ferramentas conforme permissões configuradas no Core (no aparelho
   da família, restringir ferramentas no canal mobile/voz quando possível).
-- Atualizações: verificar assinatura/origem dos pacotes; distribuir APK/IPA
-  por canais confiáveis; não usar atualização dinâmica de código (proibido em
-  iOS e perigoso em Android).
-- Dependências: travar versões, auditar libs (Flutter/Dart/npm/Gradle/CocoaPods),
-  SBOM opcional, remover plugins não usados.
+- Atualizações: verificar assinatura/origem dos pacotes; distribuir por
+  Google Play/App Store e, no caso de APK sideload, verificar assinatura e
+  origem do APK de atualização antes de instalar (sem código dinâmico, proibido
+  em iOS e perigoso em Android); nunca pedir comando/terminal para atualizar.
+  Migrações locais com backup transacional; nunca perder lembretes/contatos/
+  consentimentos.
+- Dependências: travar versões, auditar libs (Kotlin/Gradle/KMP/Compose,
+  Swift/CocoaPods/SPM e dependências do Core Go), SBOM opcional, remover
+  bibliotecas não usadas.
 - Jailbreak/root: detectar e avisar no diagnóstico (não bloquear
   necessariamente); não confiar em armazenamento local em aparelho
   comprometido.
@@ -131,8 +164,12 @@ API segura do SO), senhas de terceiros.
 | Ameaça | Mitigação |
 |---|---|
 | Celular perdido/roubado | bloqueio de tela do SO, banco/tokens cifrados, PIN no Modo Cuidador, `FLAG_SECURE`, revogação remota do dispositivo, retenção mínima |
-| Acesso não autorizado ao Core via internet | não expor diretamente; Tailnet/HTTPS, token forte, rate limit, escopo, bloqueio de rotas internas |
-| Token do bot Telegram/Alexa vazado | segredos só no Core, máscara em UI/logs, rotação documentada, escopo de bot privado, revogação |
+| Acesso não autorizado ao Core via internet | HTTPS público/Hosted com TLS validado (padrão standalone) ou Tailnet/HTTPS privado (avançado/legado); token forte, rate limit, escopo, isolamento por workspace, bloqueio de rotas internas |
+| Conta de cuidador comprometida | OTP/MFA, senha forte, sessões revogáveis, step-up em ações administrativas, alerta de novo dispositivo/login, auditoria |
+| Pareamento indevido (QR/código vazado) | código/QR de uso único com 10 min, 5 tentativas, hash no Core, vínculo a perfil/workspace, revogação e auditoria; QR sem segredos/dados de saúde |
+| Sessão de suporte abusada | consentimento explícito do cuidador, expiração ≤ 30 min, escopo só diagnóstico/status, revogável, auditada; sem terminal/SSH no app comum |
+| Vazamento entre famílias no Core hospedado | isolamento por workspace em queries/eventos/backups, testes de autorização por papel, segregação de segredos, revisão de multi-tenancy |
+| Token do bot Telegram/Alexa vazado | segredos só no Core (hospedado ou legado), máscara em UI/logs, rotação documentada, escopo de bot privado, revogação |
 | Mensagem falsa de socorro (spoof) | classificação local/autenticada, token de dispositivo, `Idempotency-Key`, log/auditoria; alerta só via Core autenticado; contatos veem aparelho/hora |
 | Sobrecarga/abuso de LLM | rate limit, orçamento de tokens, circuit breaker, autenticação; não expor gateway direto |
 | Vazamento de dados de saúde para LLM `:free` | `allow_sensitive=false` por padrão no HermesGate; aviso e opt-in explícito; preferir gateway local/OpenGate |
@@ -151,11 +188,13 @@ API segura do SO), senhas de terceiros.
 
 - **Controlador:** o dono/família responsável pela Eva (Evandro e/ou pessoa
   jurídica definida na QA-09).
-- **Operadores/terceiros:** provedores de LLM escolhidos (AI-gatiator local,
-  OpenGate local, HermesGate/`hermes` e provedores por trás dos modelos
-  `:free`), Telegram, Matrix, Amazon Alexa e serviços de push (FCM/APNs).
-- **Titulares:** Dona Zete (usuária principal), cuidadores e contatos de
-  emergência.
+- **Operadores/terceiros:** provedor de hospedagem do Eva Core no modo
+  standalone (conforme contrato do operador), provedores de LLM escolhidos
+  (AI-gatiator local, OpenGate local, HermesGate/`hermes` e provedores por
+  trás dos modelos `:free`), Telegram, Matrix, Amazon Alexa e serviços de push
+  (FCM/APNs).
+- **Titulares:** Dona Zete (usuária principal), pessoas cuidadas de outras
+  famílias, cuidadores e contatos de emergência.
 
 ### 5.2 Bases legais propostas
 
@@ -213,7 +252,10 @@ API segura do SO), senhas de terceiros.
   se o dono optar por usar, mostrar aviso claro no Modo Cuidador e registrar
   consentimento/aceite.
 - Preferir gateways locais/self-hosted (AI-gatiator, OpenGate, HermesGate
-  rodando na casa) e modelos locais para minimizar transferência.
+  rodando na casa) e modelos locais para minimizar transferência. No modo
+  standalone hospedado, informar o provedor de hospedagem, região e DPA; o
+  cuidador pode optar pelo modo local/legado avançado se quiser manter tudo
+  em casa.
 
 ### 5.6 Incidentes de segurança
 
@@ -247,6 +289,9 @@ API segura do SO), senhas de terceiros.
 - Declarar **Data Safety** coerente com o código e a política de privacidade.
 - Evitar permissões desnecessárias no build público; manter build privado
   (APK assinado) para uso da família se as automações conflitarem com políticas.
+- Distribuição padrão por loja com atualização automática; APK sideload usa
+  atualização assinada verificada. Nenhum fluxo de loja/instalação pode pedir
+  Termux, terminal, scripts ou SSH ao usuário.
 
 ### 6.2 iOS (App Store)
 
@@ -300,6 +345,14 @@ API segura do SO), senhas de terceiros.
 - [ ] TLS validado; sem `InsecureSkipVerify` em produção; Web UI/terminal não
       expostos.
 - [ ] Permissões solicitadas em contexto com texto claro; negar não quebra.
+- [ ] Onboarding standalone não exige Termux/terminal/scripts/SSH/URL/token;
+      pareamento por QR/código de uso único funciona e expira/bloqueia após 5
+      tentativas.
+- [ ] Conta do cuidador tem OTP/MFA/sessões revogáveis, isolamento por
+      workspace testado e step-up em ações administrativas.
+- [ ] Sessão de suporte temporária expira, é revogável/auditada e não expõe
+      terminal; Tailscale/SSH não são requisito de instalação/uso/configuração.
+- [ ] Atualização automática (loja) e APK assinado preservam dados/migração.
 - [ ] Consentimentos registrados com versão; revogação funciona e desliga a
       função; exportar/apagar dados testados.
 - [ ] Retenção/expurgo rodando; logs sem PII; áudio temporário apagado.

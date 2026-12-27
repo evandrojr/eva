@@ -6,22 +6,41 @@
 
 ## 1. Requisitos funcionais
 
-### FR-01 — Instalação, pareamento e permissões
+### FR-01 — Instalação standalone, pareamento e permissões
 
-1. O app deve ter primeiro uso guiado pelo **Modo Cuidador**, com PIN de 4–6
-   dígitos (ou biometria do aparelho) e aceite de consentimento/LGPD.
-2. O pareamento com o Eva Core ocorre por **código temporário** (QR ou código
-   de 6 dígitos exibido no Core/Web) ou token pré-configurado pelo dono; o app
-   recebe `device_id`, `access_token` e `refresh_token` e guarda segredos em
-   Keychain (iOS) / Keystore (Android).
-3. O app deve explicar, em linguagem simples e antes de pedir, cada permissão:
-   microfone, notificações, localização, contatos, telefone/SMS, bateria,
-   movimento/atividade, ignorar otimização de bateria (Android), alarmes
-   exatos (Android), acesso à rede e câmera (apenas para QR Code, opcional).
-4. Permissões negadas não podem travar o app: cada função degrada com aviso
+1. **Instalação sem Termux/terminal/scripts/SSH:** para usuários comuns, a Eva
+   é um app **standalone** instalado pela Google Play/App Store ou por APK
+   assinado; em nenhum momento do primeiro uso o app pode pedir para abrir
+   terminal, rodar script, instalar Termux, usar SSH ou editar arquivos. O
+   modo legado/Termux só é oferecido como opção avançada (ver FR-16/FR-17).
+2. O app deve ter primeiro uso **guiado e em pt-BR** (onboarding), com escolha
+   entre “Sou cuidador” e “Vou usar a Eva”, aceite de consentimento/LGPD em
+   linguagem simples e criação de PIN de 4–6 dígitos (ou biometria do aparelho)
+   no Modo Cuidador.
+3. O pareamento padrão ocorre por **QR ou código temporário de 6 dígitos gerado
+   pelo cuidador** (no app autenticado ou portal simples), ou por código
+   exibido pelo Core no modo legado/avançado; o QR já contém o endpoint
+   necessário (não pedir URL/token ao usuário comum). O app recebe
+   `device_id`, `access_token` e `refresh_token` e guarda segredos em Keychain
+   (iOS) / Keystore (Android).
+4. O app deve explicar, em linguagem simples e em cartões **passo a passo**
+   antes de pedir, cada permissão: notificações, microfone, localização,
+   contatos, telefone/SMS, bateria, movimento/atividade, ignorar otimização de
+   bateria (Android), alarmes exatos (Android), acesso à rede e câmera (apenas
+   para QR Code, opcional). Cada cartão diz “para que serve”, o que muda se
+   negar e tem botões grandes “Permitir” e “Agora não”.
+5. Permissões negadas não podem travar o app: cada função degrada com aviso
    claro no Modo Cuidador e registro no diagnóstico.
-5. O app deve permitir revogar o dispositivo no Eva Core e apagar os dados
-   locais no logout/“Sair e apagar”.
+6. No primeiro uso, após parear, o app deve carregar/configurar perfil, rotina
+   de remédios, contatos e consentimentos vindos do cuidador/backend, mostrar
+   uma rodada de teste segura (`dry_run`) e terminar com “Pronto! Agora é só
+   usar.” — sem menus técnicos.
+7. O app deve permitir revogar o dispositivo no Core/backend, sair da conta do
+   cuidador e apagar os dados locais no logout/“Sair e apagar”.
+8. O app deve receber **atualização automática** pela loja (ou verificador de
+   atualização para APK assinado), com migração transacional dos dados locais,
+   aviso de versão no Modo Cuidador e compatibilidade verificada com o Core;
+   nunca exigir comando manual para atualizar.
 
 ### FR-02 — Perfil, persona e rotina
 
@@ -271,9 +290,9 @@
 
 ### FR-10 — Integração com Telegram
 
-1. O token do bot e `allowed_users` ficam **somente no Eva Core** (nunca no
-   app). O app recebe status mascarado e comandos de configuração via API
-   autenticada.
+1. O token do bot e `allowed_users` ficam **somente no Eva Core** (hospedado
+   ou legado; nunca no app). O app recebe status mascarado e comandos de
+   configuração via API autenticada.
 2. O bot continua com long polling, cliente IPv4 tolerante a reset, texto puro
    (sanitizado, sem HTML/Markdown), divisão em 4096 caracteres, retry e
    `allowed_users` obrigatório (lista vazia = ninguém autorizado).
@@ -326,7 +345,10 @@
    no Core; reenvio não duplica alerta no Telegram/Matrix.
 3. Sincronização de lembretes/config: `GET` versionado com `ETag`/`updated_at`;
    conflitos resolvidos pelo servidor (last-write-wins por campo, com log) e
-   nunca apagando histórico de disparos sem confirmação.
+   nunca apagando histórico de disparos sem confirmação. Funciona igualmente
+   com o **Eva Core hospedado** (padrão standalone, configurado pelo cuidador
+   autenticado) ou com o Core legado no A56/host; o app não precisa de SSH,
+   Tailscale ou script para sincronizar.
 4. Ao reconectar, drenar fila em ordem cronológica com limite de tamanho e
    marcar itens antigos como `atrasado` (não reenviar alerta de emergência
    antigo como se fosse novo; ver regra no documento 05).
@@ -334,18 +356,22 @@
 ### FR-13 — Modo Cuidador e administração
 
 1. Área protegida por PIN/biometria, com tempo de inatividade e bloqueio
-   automático.
+   automático; para uso remoto, protegida por **conta autenticada do cuidador**
+   (FR-17).
 2. Telas/recursos: perfil e rotina de remédios; contatos de emergência/ordem;
    Telegram (status/teste); Alexa (status/teste); gateways/modelos (status,
    teste de conexão, cadeia de fallback); localização (última conhecida,
    histórico); logs de lembretes/ajuda/alertas; resumo diário; consentimentos;
    exportar/apagar dados; diagnóstico (permissões, bateria, rede, serviço em
-   primeiro plano, versão do app/Core).
-3. Alterações sensíveis (trocar contatos, apagar logs, desligar alertas)
-   exigem confirmação e geram auditoria.
+   primeiro plano, versão do app/Core); **dispositivos e cuidadores**;
+   **atualizações**; **suporte**.
+3. Alterações sensíveis (trocar contatos, apagar logs, desligar alertas,
+   convidar/remover cuidador) exigem confirmação e geram auditoria.
 4. O modo Cuidador pode assumir a tela para testes seguros (ex.: simular
    alerta sem acionar contatos reais, usando `dry_run`).
-5. A interface padrão não mostra jargão técnico nem configurações avançadas.
+5. A interface padrão não mostra jargão técnico nem configurações avançadas;
+   Termux/SSH/Tailscale só aparecem em “Avançado/Legado” com aviso explícito,
+   nunca no onboarding comum.
 
 ### FR-14 — Privacidade, consentimento e direitos LGPD
 
@@ -371,6 +397,58 @@
 4. Não exigir leitura para ações críticas: ícones + texto grande + fala.
 5. Respeitar configurações de acessibilidade: redução de movimento, leitor de
    tela, alto contraste quando disponível; testar com fonte 200%.
+
+### FR-16 — Distribuição, atualização automática e suporte remoto
+
+1. **Canais de instalação:** Google Play (teste interno/fechado ou produção)
+   e App Store/TestFlight para iOS; APK assinado direto como alternativa
+   privada, sem exigir Termux ou terminal. Instalação e primeiro uso devem
+   caber em ≤ 5 min para usuário comum, com textos em pt-BR.
+2. **Atualização automática:** lojas atualizam o app automaticamente; build
+   APK sideload oferece verificação de versão e atualização assinada (mesma
+   chave/origem, sem código dinâmico), com aviso e opção “Atualizar agora”
+   apenas quando necessário. Migrações locais são transacionais e nunca
+   apagam lembretes/contatos/consentimentos.
+3. **Sem etapa de servidor para o usuário comum:** o backend é provisionado
+   automaticamente pelo onboarding/conta do cuidador; o app descobre o
+   endpoint pelo pareamento e não pede URL, token, variável de ambiente,
+   Docker, script ou linha de comando.
+4. **Suporte pelo app:** tela “Preciso de ajuda” no Modo Cuidador com
+   diagnóstico exportável (sem PII/segredos), código de suporte e opção de
+   **sessão de suporte remoto** temporária (expira em 30 min, revogável,
+   auditada, exige consentimento do cuidador). Tailscale/SSH continuam apenas
+   como opção avançada de suporte técnico no host legado/Termux e na A56 atual,
+   não como requisito de funcionamento do app.
+5. **Modo legado/Termux:** o app deve continuar compatível com o Eva Core Go
+   atual no A56 (API Mobile v1 sobre HTTPS/Tailnet), selecionável em
+   “Avançado → Conectar ao meu Eva legado”; quem usa o app standalone nunca
+   precisa habilitar isso.
+
+### FR-17 — Conta do cuidador, pareamento e configuração remota
+
+1. O cuidador pode criar/entrar em uma **conta autenticada** (e-mail/telefone
+   com OTP ou senha forte + verificação; biometria opcional no aparelho),
+   assumir o papel de proprietário/cuidador e criar mais de um perfil de
+   pessoa cuidada (ex.: Dona Zete e outras pessoas), com isolamento de dados.
+2. **Pareamento:** o cuidador autenticado gera QR + código de 6 dígitos (uso
+   único, expira em 10 min, bloqueio após 5 tentativas) na tela “Adicionar
+   aparelho” do app/portal. O aparelho da pessoa cuidada escaneia o QR ou
+   digita o código em onboarding guiado; recebe `device_id`, tokens e a
+   configuração inicial.
+3. **Configuração remota:** o cuidador pode alterar perfil, remédios, contatos,
+   canais, alertas e permissões, ver status/histórico e responder recados no
+   próprio aparelho autenticado ou portal web simples, com sincronização
+   segura (TLS, tokens com escopo, `version`/`ETag`, auditoria) via backend.
+   A pessoa cuidada não precisa estar na mesma rede; não é necessário Tailscale
+   nem SSH.
+4. **Papéis e consentimento:** proprietário pode convidar até 3 cuidadores
+   (MVP; QA-10), remover acesso, revogar dispositivos e encerrar sessões;
+   todo acesso remoto a dados sensíveis respeita consentimento e LGPD, e
+   ações administrativas exigem reautenticação/step-up.
+5. **Acesso avançado de suporte:** Tailscale/SSH só podem ser usados por
+   técnico autorizado em host legado/Termux ou assistência avançada, mediante
+   sessão de suporte explícita e revogável; o app comum não expõe terminal,
+   nunca executa comandos recebidos do backend e não depende dessa via.
 
 ## 2. Requisitos não funcionais
 
@@ -401,7 +479,12 @@
 ### NFR-03 — Segurança
 
 - TLS obrigatório em trânsito; certificado validado (sem `InsecureSkipVerify`
-  em produção); Tailnet/VPN ou HTTPS público com token.
+  em produção). No modo standalone padrão, app ↔ backend hospedado usa HTTPS
+  público com certificado válido e pareamento por QR/código (sem digitar
+  endpoint); Tailnet/VPN continua suportada no modo legado/avançado.
+- Conta do cuidador com sessões revogáveis, opção de MFA/OTP, step-up para
+  ações administrativas e isolamento por família/perfil; Tailscale/SSH nunca
+  são requisito de autenticação nem de configuração remota.
 - Segredos em Keychain/Keystore; nunca em SharedPreferences/UserDefaults,
   logs, analytics, arquivos de backup ou repositório.
 - Tokens com escopo mínimo, expiração/rotação, revogação por dispositivo;
@@ -436,8 +519,11 @@
 
 ### NFR-06 — Compatibilidade
 
-- Android 10+ (API 29+) e iOS 16+ (ajustável; QA). Funcionar em Android com
-  Termux instalado ou não; não depender de root.
+- **Android primeiro** (10+/API 29+, MVP operacional e piloto) e **iOS depois**
+  (16+, ajustável; QA) com camada fina em Swift. Funcionar em Android com
+  Termux instalado ou não; **não exigir Termux**, terminal, scripts ou SSH no
+  caminho do usuário comum; não depender de root. O modo legado/Termux no A56
+  (Core Go atual) continua compatível pela API Mobile v1.
 - Respeitar permissões e restrições de cada versão do SO (alarmes exatos
   Android 12+, restrições de foreground service Android 14+, notificações
   runtime Android 13+).
@@ -455,14 +541,31 @@
   mínima 80% nas regras de negócio (classificador, agendador, alertas,
   resumo), testes de contrato do JSON.
 
-### NFR-08 — Conformidade com lojas
+### NFR-08 — Conformidade com lojas e atualização
 
+- Instalação padrão por Google Play/App Store (ou APK assinado privado); o
+  produto deve passar pela revisão de loja sem exigir Termux, terminal, script
+  ou SSH e sem executar código dinâmico.
 - Google Play: declarar uso de SMS/CALL_LOG/localização em segundo plano/
   microfone/alarmes exatos/foreground service; evitar permissões restritas
   quando houver alternativa (ex.: abrir discador em vez de `CALL_PHONE` em
-  distribuição pública, se a política exigir).
+  distribuição pública, se a política exigir); fornecer atualização automática
+  pela loja e, para APK sideload, verificador de atualização assinado.
 - Apple App Store: justificar background modes, privacidade (Privacy Manifest/
   nutrition labels), sem chamadas automáticas, sem coleta invisível, texto de
-  emergência claro, conta para exclusão de dados se houver login.
+  emergência claro, exclusão de conta/dados no app quando houver login (5.1.1(v)).
 - Manter a capacidade de distribuição privada (APK/TestFlight) para uso
-  familiar antes de qualquer publicação pública.
+  familiar antes de qualquer publicação pública, sempre sem pedir linha de
+  comando ao usuário.
+
+### NFR-09 — Simplicidade de instalação e uso
+
+- Usuário comum completa instalação, onboarding, pareamento e teste em ≤ 5 min
+  sem ajuda técnica e sem terminal/SSH/scripts/URL/token.
+- Nenhuma tela do fluxo comum (fora de “Avançado/Legado”) pode exibir termos
+  como “Termux”, “SSH”, “linha de comando”, “token”, “variável de ambiente” ou
+  “servidor”; textos em pt-BR simples com ação principal única.
+- Atualização automática funciona sem intervenção manual na loja; sideload APK
+  oferece atualização assistida em ≤ 2 toques.
+- Falha de backend/serviço hospedado nunca impede lembrete, socorro, TTS e
+  registro offline; o app mostra estado simples e tenta reconectar sozinho.

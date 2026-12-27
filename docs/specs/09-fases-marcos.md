@@ -9,14 +9,14 @@
 
 | Fase | Nome | Foco | Depende de | Marco |
 |---|---|---|---|---|
-| F0 | Fundação técnica e provas de risco | projeto Flutter, camada nativa, pareamento, notificação/TTS/localização no mínimo viável | specs aprovadas | M0: app “olá Eva” roda em Android e iOS com pareamento e notificação local |
-| F1 | Núcleo de cuidado (remédios + resumo) | rotina da mãe, lembretes offline, TTS, corte 21h, resumo 21h30, Modo Cuidador básico | F0 | M1: rotina da Dona Zete dispara em Android/iOS sem internet |
+| F0 | Fundação técnica e provas de risco | projeto **Kotlin Multiplatform + Compose Multiplatform** (Android primeiro, shell iOS depois), camada Swift fina, Eva Core Go hospedado + conta do cuidador/pareamento QR/código, onboarding standalone, notificação/TTS/localização no mínimo viável | specs aprovadas | M0: app “olá Eva” instala sozinho no Android e pareia com Core fake/hospedado sem Termux; shell iOS compilando com limitações documentadas |
+| F1 | Núcleo de cuidado (remédios + resumo) | rotina da mãe, lembretes offline, TTS, corte 21h, resumo 21h30, Modo Cuidador básico e remoto autenticado | F0 | M1: rotina da Dona Zete dispara no Android sem internet e configuração remota sincroniza; paridade iOS iniciada |
 | F2 | Voz e inteligência | wake word Android, STT/TTS, agente via Eva Core/gateways, voz/TTS completo, status Alexa | F1 | M2: conversa por voz ponta a ponta com fallback de gateways |
 | F3 | Socorro, ajuda e localização | classificador, alerta Telegram/Matrix, áudio, localização GPS, ligações em sequência, resposta do Júnior | F1/F2 | M3: emergência simulada ponta a ponta com contatos de teste |
 | F4 | Alertas de aparelho e canais | bateria/parado, Telegram completo, resumo diário integrado, Alexa status | F1/F3 | M4: alertas de bateria/parado e resumo 21h30 operacionais |
-| F5 | Hardening, privacidade e acessibilidade | LGPD, exportar/apagar, segurança, testes TalkBack/VoiceOver, desempenho/bateria | F1–F4 | M5: checklist de privacidade/segurança e acessibilidade aprovado |
-| F6 | Piloto assistido e distribuição | APK privado/TestFlight, instalação acompanhada, ajustes de voz/UX, documentação operacional | F5 | M6: piloto com a família aprovado |
-| F7 | Publicação (opcional) | revisão de políticas Google/Apple, lojas, monitores | F6 + QA-06 | M7: publicação privada/pública decidida |
+| F5 | Hardening, privacidade e acessibilidade | LGPD, exportar/apagar, segurança multi-workspace/cuidador, atualização assinada, testes TalkBack/VoiceOver, desempenho/bateria | F1–F4 | M5: checklist de privacidade/segurança e acessibilidade aprovado (Android) |
+| F6 | Piloto assistido e distribuição | APK assinado/Play interno (Android primeiro), instalação acompanhada, ajustes de voz/UX, documentação operacional, depois TestFlight/iOS e publicação | F5 | M6: piloto Android com a família aprovado; iOS validado/preparado em seguida |
+| F7 | Publicação (opcional) | revisão de políticas Google/Apple, lojas, monitores, atualização automática | F6 + QA-06 | M7: publicação privada/pública decidida (Android primeiro, depois iOS) |
 
 ## F0 — Fundação técnica e provas de risco (1–2 semanas)
 
@@ -24,29 +24,49 @@
 
 **Entregáveis:**
 
-- Projeto Flutter (`mobile/`) com Android/iOS compilando; tema acessível
-  inicial (tokens do documento 06); navegação Modo Dona Zete/Cuidador vazia.
-- Camada de plataforma com interfaces (`ReminderScheduler`, `NotificationCenter`,
-  `SpeechEngine`, `LocationSource`, `Telephony`, `SmsSender`, `MotionSource`,
-  `PushChannel`) e implementações “fake” para testes.
-- Eva Core: esqueleto da API Mobile v1 (`/health`, `/auth/pair`, `/device`,
-  `/profile`, `/settings/mobile`), autenticação Bearer, rate limit básico,
-  logs sem PII; cliente HTTP Dart com retry/idempotência.
-- Provas de risco em aparelhos/emuladores:
-  1. notificação local agendada + TTS pt-BR em Android e iOS;
+- Projeto **Kotlin Multiplatform + Compose Multiplatform** (`mobile/`):
+  módulo `shared` (domínio/UI em Kotlin comum) e `androidApp` nativo Kotlin;
+  **Android primeiro** como alvo de execução e provas; projeto `iosApp` com
+  camada fina em Swift compilando o shell Compose e documentando limitações.
+  Tema acessível inicial (tokens do documento 06); navegação Modo Dona Zete/
+  Cuidador vazia.
+- Camada de plataforma esperada/actual com interfaces
+  (`ReminderScheduler`, `NotificationCenter`, `SpeechEngine`, `LocationSource`,
+  `Telephony`, `SmsSender`, `MotionSource`, `PushChannel`) e implementações
+  “fake” para testes; Android nativo em Kotlin; iOS em Swift fina.
+- Eva Core Go: esqueleto da API Mobile v1 (`/health`, `/auth/pair`, `/device`,
+  `/profile`, `/settings/mobile`), **modo hospedado + provisionamento padrão**
+  e adaptador de compatibilidade com arquivos/`legacy_termux`; conta do
+  cuidador (`/caregiver/auth/*`, workspaces, membros), geração de QR/código de
+  pareamento, autenticação Bearer/sessão, rate limit básico, logs sem PII;
+  cliente HTTP Kotlin (Ktor) com retry/idempotência.
+- Onboarding standalone sem Termux/terminal/scripts/SSH: escolha “Sou
+  cuidador”/“Vou usar a Eva”, login/OTP, criar perfil, QR/código, permissões
+  explicadas passo a passo, rodada de teste; tela “Adicionar aparelho”.
+- Provas de risco em aparelhos/emuladores (Android primeiro):
+  1. notificação local agendada + TTS pt-BR no Android e prova equivalente no iOS;
   2. foreground service de microfone (Android) e limitação de background iOS;
   3. discagem/SMS em Android (permissões) e comportamento `tel:`/SMS no iOS;
   4. localização GPS→rede→último local com permissões;
-  5. pareamento por QR/código e armazenamento seguro de token.
-- ADRs curtos (decisões de arquitetura) para: Flutter + camada nativa,
-  armazenamento local, estratégia de push, modelo de pareamento, política de
-  chamadas/SMS por plataforma.
+  5. pareamento por QR/código gerado pelo cuidador, armazenamento seguro de
+     token e sincronização remota de configuração.
+- ADRs curtos (decisões de arquitetura) para: **KMP + Compose + camada Swift
+  fina** (com trade-offs frente a Flutter registrados), armazenamento local,
+  estratégia de push, modelo de pareamento/conta do cuidador, modos de
+  implantação do Core (hospedado/local/legado) e política de chamadas/SMS por
+  plataforma.
 
 **Critério de saída (M0):**
 
-- [ ] Build Android (API 29+) e iOS (16+) instala em emulador/simulador e
-      pareia com Core fake.
-- [ ] Um botão de teste agenda notificação local + fala TTS em ambos.
+- [ ] Build Android (API 29+) instala em emulador/aparelho e pareia com Core
+      fake/hospedado por QR/código; shell iOS (16+) compila em simulador com
+      limitações documentadas (iOS é fase seguinte, não bloqueia M0).
+- [ ] Onboarding standalone completo no Android em ≤ 5 min, sem
+      Termux/terminal/SSH/URL/token, com permissões explicadas e teste local.
+- [ ] Conta do cuidador + QR/código de 6 dígitos geram pareamento e alteração
+      remota sincronizada por HTTPS; sessão revogável.
+- [ ] Um botão de teste agenda notificação local + fala TTS no Android (e no
+      shell iOS quando disponível).
 - [ ] Relatório de limitações reais observadas (não só documentação) anexado
       ao PR/ADR.
 - [ ] Nenhum segredo no app/repo; testes unitários básicos passando.
@@ -55,7 +75,7 @@
 
 **Entregáveis:**
 
-- Domínio Dart: `Reminder`, cálculo de `next_run`, corte 21h, janela
+- Domínio Kotlin comum: `Reminder`, cálculo de `next_run`, corte 21h, janela
   `start_date/days`, textos `message_before/after`, upsert idempotente; testes
   com vetores do documento 08.
 - Rotina inicial da Dona Zete (`seed-mae`) no Core e no app; Agenda local
@@ -65,15 +85,20 @@
 - Resumo diário 21h30: composição, envio via Core/Telegram, idempotência,
   `atrasado`, tela/histórico no Modo Cuidador, `dry_run`.
 - Modo Cuidador básico: PIN/biometria, perfil, remédios, contatos (com
-  mascaramento), consentimento inicial.
+  mascaramento), consentimento inicial; conta remota do cuidador, convite de
+  membro, pareamento QR/código e tela “Adicionar aparelho”; sync
+  `version`/`ETag` e auditoria.
+- Rotina inicial carregada no pareamento (hospedado ou legado), sem pedir
+  servidor/terminal ao usuário.
 
 **Critério de saída (M1):**
 
 - [ ] AC-02, AC-03, AC-04 e AC-13.1–13.2 (parte de remédios/resumo) passam.
+- [ ] AC-01 e AC-17 (conta/pareamento/sync remota) passam no Android.
 - [ ] Rotina de 5 horários (06/08/12/14/20), sem 21/22, verificada em
-      Android real/fake e iOS simulador.
+      Android real/fake; paridade iOS iniciada no simulador.
 - [ ] Nenhum “já tomei?” e nenhum envio duplicado em teste de reexecução.
-- [ ] Relatório de bateria do serviço/alarmes inicial (Android/iOS).
+- [ ] Relatório de bateria do serviço/alarmes inicial (Android; iOS depois).
 
 ## F2 — Voz e inteligência (2–3 semanas)
 
@@ -83,8 +108,9 @@
   Eva”/variações), VAD, STT local/fallback, bipe, volume ≥ 80%, fila de fala
   serializada, tratamento de socorro em paralelo ao agente, “Parar voz”/“Ouvir
   de novo”.
-- iOS: botão de escuta, Shortcuts/App Intents, STT/TTS nativos, gravação/áudio
-  session; mensagens claras de limitação de background.
+- iOS (fase seguinte, camada Swift fina): botão de escuta, Shortcuts/App
+  Intents, STT/TTS nativos, gravação/áudio session; mensagens claras de
+  limitação de background.
 - Eva Core: `POST /api/v1/chat`, `GET /chat/result`, `POST /voice/stop`,
   rotas de gateway/OpenGate/HermesGate com health check, circuit breaker,
   perfis de modelo rápido (`alexa_*`/voz), política `allow_sensitive=false`.
@@ -104,7 +130,7 @@
 **Entregáveis:**
 
 - Porte completo do classificador (frases, fonética de “socorro”, confirmação
-  de recado) com paridade de testes Go↔Dart.
+  de recado) com paridade de testes Go↔Kotlin.
 - Fluxo de ajuda/emergência no app: resposta calma falada, alerta ao Core
   (`POST /help/incidents` com áudio opcional), eventos, ack/resposta do Júnior,
   cooldown/dedupe, recado com confirmação.
@@ -171,10 +197,13 @@
 
 **Entregáveis:**
 
-- Build Android assinado (APK/AAB interno) e iOS via TestFlight/lista privada
-  (ou dispositivo pessoal), com contas/credenciais conforme QA-06.
+- Build **Android** assinado (APK/AAB interno ou Play fechado) primeiro, com
+  atualização automática/assinada; depois, na fase seguinte de iOS, TestFlight/
+  lista privada com camada Swift fina, conforme QA-06.
 - Instalação acompanhada no aparelho da Dona Zete (ou aparelho equivalente de
-  teste), com configuração de Core, Telegram, contatos, permissões e testes
+  teste) **sem Termux/terminal/SSH**, usando onboarding guiado, conta do
+  cuidador e pareamento por QR/código; configuração de backend hospedado (ou
+  legado do A56 se aplicável), Telegram, contatos, permissões e testes
   `dry_run`; só depois ativar contatos reais com autorização.
 - Piloto de 7–14 dias com família: métricas de lembrete, alertas, voz,
   usabilidade e incidentes; ajustes de voz/volume/posição do aparelho.
@@ -182,18 +211,26 @@
 
 **Critério de saída (M6):**
 
-- [ ] Piloto sem falha crítica de lembrete/ajuda; família aprova usabilidade.
-- [ ] Limitações de iOS/Android comunicadas e aceitas por escrito na QA-07.
+- [ ] Piloto Android sem falha crítica de lembrete/ajuda; família aprova
+      usabilidade; instalação standalone sem Termux/terminal/SSH comprovada.
+- [ ] Limitações de iOS/Android comunicadas e aceitas por escrito na QA-07
+      (iOS validado/preparado na sequência, sem bloquear o piloto Android).
+- [ ] Configuração remota pelo cuidador autenticado funciona por HTTPS comum
+      sem Tailscale/SSH; modo legado/Termux no A56 continua funcional.
 - [ ] Plano de rollback/voltar ao EVA Termux documentado.
 
 ## F7 — Publicação (opcional, sob decisão do dono)
 
 **Entregáveis:** adequação a políticas de loja, textos legais finais, revisão
-de privacidade, página de suporte, versão pública/privada, monitoramento.
+de privacidade, página de suporte, versão pública/privada, monitoramento,
+atualização automática (Play/App Store e verificador APK sideload), validação
+de isolamento multi-workspace e operação do Core hospedado.
 
 **Critério de saída (M7):** decisão do dono sobre publicar; se publicar,
-build aprovado pela loja com as permissões restritas justificadas; se manter
-privado, processo de atualização/assinatura documentado.
+build **Android** aprovado pela loja primeiro e depois **iOS**, com as
+permissões restritas justificadas; se manter privado, processo de
+atualização/assinatura documentado e modo legado/Termux preservado como opção
+avançada.
 
 ## Dependências e riscos por fase
 
@@ -207,3 +244,7 @@ privado, processo de atualização/assinatura documentado.
 | Consumo de bateria do wake word | F2/F5 | serviço otimizado, opção desligar, medição e diagnóstico |
 | Dados sensíveis em gateway `:free` | F2/F5 | bloqueio padrão e aviso/consentimento |
 | Falta de conta Apple/Google/Amazon | F6/F7 | resolver na F0 (QA-06) para não atrasar distribuição |
+| Complexidade do Core hospedado/contas/cuidadores atrasar MVP | F0/F1/F5 | começar com hospedado mínimo + conta/OTP/pareamento/sync; isolamento e hardening evoluem até F5; modo legado permanece compatível |
+| Escopo iOS consumir tempo cedo demais | F0–F6 | **Android primeiro** como alvo operacional/piloto; iOS entra com shell Compose + camada Swift fina e validações depois, sem bloquear o MVP Android |
+| Usuário comum se perder em configuração técnica | F0/F6 | onboarding em ≤5 min, QR/código, permissões em cartões, nunca exigir Termux/terminal/SSH/URL/token; testes com usuário leigo |
+| Isolamento entre famílias no Core hospedado | F1/F5 | `workspace_id` obrigatório em queries/eventos, testes de autorização por papel, revisão de segurança antes de publicação |

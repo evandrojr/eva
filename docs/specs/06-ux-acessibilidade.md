@@ -17,6 +17,12 @@
    artigo antes de nomes, respostas completas sanitizadas.
 7. **Privacidade visível:** o cuidador vê de forma simples o que é coletado e
    pode desligar; a Dona Zete não é bombardeada com avisos técnicos.
+8. **Instalar e usar sem Termux:** o fluxo comum nunca pede terminal, scripts,
+   SSH, URL de servidor, token ou edição de arquivos; tudo acontece por loja/
+   APK, onboarding guiado, QR/código e atualização automática (QA-01).
+9. **Cuidador também simples:** configurar e acompanhar remotamente é entrar
+   na conta do cuidador ou parear por QR/código — sem VPN, Tailscale ou SSH;
+   essas opções só existem em “Avançado/Legado” para suporte técnico.
 
 ## 2. Dois modos de uso
 
@@ -61,20 +67,68 @@
     gerar teste.
   - **Privacidade:** consentimentos, exportar dados, apagar dados, política de
     privacidade, retenção.
-  - **Sobre:** versão do app/Core, licenças, suporte.
+  - **Aparelhos e cuidadores:** adicionar aparelho (gera QR/código), revogar
+    dispositivo, convidar/remover cuidadores (até 3 no MVP), sessões ativas.
+  - **Atualizações:** versão do app/Core, verificar atualização (APK sideload),
+    “Atualizar agora”, histórico de migração.
+  - **Suporte:** “Preciso de ajuda”, exportar diagnóstico sem PII, código de
+    suporte, iniciar/encerrar sessão de suporte temporária.
+  - **Avançado (oculto por padrão):** conectar a um Eva Core local/legado
+    (A56/Termux) via QR/endpoint; Tailscale/SSH apenas como orientação de
+    suporte avançado, nunca requisito.
+  - **Sobre:** versão do app/Core, licenças, suporte, privacidade.
+
+### 2.3 Modo Cuidador remoto (aparelho do cuidador / portal)
+
+- No próprio aparelho, o cuidador escolhe “Sou cuidador” no onboarding e
+  entra na conta (OTP/e-mail/telefone ou senha); depois pode gerenciar uma ou
+  mais pessoas cuidadas e aparelhos pareados.
+- A interface remota usa os mesmos cartões grandes e linguagem simples do
+  Modo Cuidador, porém sem controles de dispositivo da pessoa cuidada
+  (bateria/telefone/SMS/wake word) e com indicador claro de “aparelho online/
+  última sincronização”.
+- Para parear o aparelho da pessoa cuidada: tocar em “Adicionar aparelho”,
+  mostrar QR grande e código de 6 dígitos; o outro aparelho lê o QR ou digita
+  o código. O cuidador nunca digita IP, URL, token ou comando.
+- Alertas e recados chegam como notificações no aparelho do cuidador e podem
+  ser respondidos dali (texto/áudio), sendo lidos em voz alta no aparelho da
+  pessoa cuidada.
+- Funciona por HTTPS comum; Tailscale/SSH não aparecem no fluxo normal.
 
 ## 3. Fluxos críticos passo a passo
 
-### 3.1 Primeiro uso (cuidador)
+### 3.1 Primeiro uso — instalação standalone, cuidador e aparelho cuidado
 
-1. Boas-vindas: “Vamos preparar a Eva da Dona Zete.”
-2. Criar PIN do cuidador (ou usar biometria) e aceitar política de privacidade
-   e termo de uso em linguagem simples (com link para versão completa).
-3. Parear com o Eva Core: escanear QR ou digitar código de 6 dígitos (ou
-   colar URL/token do Core em rede privada). Mostrar “Conectado ao Eva” e
-   versão.
-4. Revisar permissões uma a uma, com cartões explicando **para que serve** e
-   botão “Permitir” / “Agora não”:
+**Instalação (sem terminal):** baixar da Google Play/App Store ou abrir o APK
+assinado; ícone “Eva” na tela inicial; abrir o app. Nenhuma etapa pede
+Termux, terminal, script, SSH, URL, token ou linha de comando. Atualizações
+são automáticas pela loja; em APK sideload aparece apenas aviso “Nova versão
+disponível — Atualizar agora” (≤ 2 toques).
+
+**Fluxo A — o cuidador prepara no próprio aparelho:**
+
+1. Boas-vindas: “Vamos preparar a Eva.” Escolher **“Sou cuidador”**.
+2. Criar/entrar na conta do cuidador (e-mail/telefone com código de verificação
+   ou senha) e aceitar política de privacidade/termo em linguagem simples;
+   opcionalmente ativar biometria.
+3. Criar PIN de 4–6 dígitos do Modo Cuidador (ou biometria) e o perfil da
+   pessoa cuidada (nome/tratamento, cidade, lado de audição).
+4. Configurar rotina de remédios (ou usar rotina pronta), contatos na ordem
+   Evandro → Ana Paula → Amanda (podem ficar `pending`) e canais opcionais
+   (Telegram/Alexa). O backend é provisionado automaticamente, sem etapa de
+   servidor para o usuário.
+5. Tocar em **“Adicionar aparelho”**: o app mostra QR grande + código de 6
+   dígitos (10 min, uso único). Escanear no aparelho da pessoa cuidada **ou**
+   digitar o código lá.
+
+**Fluxo B — no aparelho da pessoa cuidada (instalação simples):**
+
+1. Abrir a Eva; escolher **“Vou usar a Eva”** (ou “Escanear QR do cuidador”).
+2. Escanear o QR do cuidador ou digitar o código de 6 dígitos. O app mostra
+   “Conectado! Encontrei o perfil da Dona Zete” e carrega configuração; nunca
+   pede URL/token.
+3. Revisar permissões **uma a uma**, com cartões explicando **para que serve**,
+   o que muda se negar e botão “Permitir” / “Agora não”:
    - Notificações (lembretes e alertas) — obrigatório para lembrar.
    - Microfone (falar com a Eva) — opcional.
    - Localização (pedir /loc e alertas) — recomendado.
@@ -83,14 +137,30 @@
    - Contatos (nomes/números dos contatos) — opcional.
    - Bateria/atividade (alertas de aparelho) — recomendado.
    - Alarmes exatos/ignorar otimização de bateria — Android, recomendado.
-5. Confirmar rotina de remédios carregada (mostrar 5 horários: 06h, 08h,
+4. Confirmar rotina de remédios carregada (mostrar 5 horários: 06h, 08h,
    12h, 14h, 20h; explicar que 21h/22h não tocam por regra do EVA).
-6. Confirmar contatos na ordem Evandro → Ana Paula → Amanda (números mascarados
+5. Confirmar contatos na ordem Evandro → Ana Paula → Amanda (números mascarados
    ou completos apenas nesta tela autenticada; `pending` visível).
-7. Teste seguro: disparar notificação/voz de teste local e `POST /help/test`
+6. Teste seguro: disparar notificação/voz de teste local e `POST /help/test`
    em modo simulado (sem ligar para contatos reais).
-8. Tela final: “Pronto! Entregue o celular para a Dona Zete” + botão “Abrir
-   modo Dona Zete”.
+7. Tela final: “Pronto! Entregue o celular para a Dona Zete” + botão “Abrir
+   modo Dona Zete”. Em ≤ 5 min, sem ajuda técnica.
+
+**Fluxo C — configuração remota depois:**
+
+- O cuidador abre a Eva no próprio aparelho, entra na conta e altera remédios,
+  contatos, canais ou alertas; a mudança sincroniza em segundos no aparelho da
+  pessoa cuidada (indicador “Sincronizado”/“Vai sincronizar quando tiver
+  internet”).
+- Se precisar de ajuda técnica, toca em “Preciso de ajuda → Exportar
+  diagnóstico” ou autoriza uma sessão de suporte temporária (30 min,
+  revogável). Tailscale/SSH só aparecem em “Avançado/Legado”, nunca no fluxo
+  comum.
+
+**Modo legado (oculto):** apenas para o A56 atual com Termux/Core Go: em
+“Modo Cuidador → Avançado → Conectar ao meu Eva legado”, escanear o QR
+gerado pelo Core legado ou digitar o código exibido nele. O restante do app
+continua igual; nenhum usuário comum passa por aqui.
 
 ### 3.2 Lembrete de remédio (Dona Zete)
 
@@ -249,6 +319,10 @@ existentes em `scripts/lembretes-mae.sh`, `internal/server/help.go` e
 - [ ] Fluxo “Pedir ajuda” realizado só com leitor de tela em ≤ 2 gestos.
 - [ ] Vídeo/áudio de teste com usuária idosa (piloto) aprovado pela família.
 - [ ] Textos revisados por falante pt-BR/Salvador, sem artigo antes de nomes.
+- [ ] Onboarding com QR/código e permissões passo a passo concluído em ≤ 5 min
+      por usuário comum, sem terminal/SSH/scripts/URL/token.
+- [ ] Modo Cuidador remoto autenticado funciona de outro aparelho por HTTPS
+      comum, sem VPN/Tailscale/SSH.
 
 ## 6. Design tokens sugeridos
 
@@ -273,10 +347,17 @@ existentes em `scripts/lembretes-mae.sh`, `internal/server/help.go` e
   Cuidador com botão “Abrir configurações”.
 - **Sem internet:** “Estou sem internet agora. Os remédios e o socorro
   continuam funcionando.” (não assustar).
-- **Core offline:** “Não consegui falar com o meu cérebro agora. Vou tentar de
-  novo.” O core fica vermelho no diagnóstico do cuidador.
+- **Sincronização/servidor offline:** “Estou sem conexão com a Eva agora. Os
+  remédios e o socorro continuam funcionando.” O estado fica visível no
+  diagnóstico do cuidador; no modo comum não usar termos como “Core”,
+  “gateway” ou “variável de ambiente”.
 - **Gateway offline:** “Não consegui pensar nisso agora, tente daqui a
   pouco.” Nunca chamar ajuda/socorro de “erro de gateway”.
+- **Atualização disponível (APK sideload):** “Nova versão da Eva disponível.
+  Toque em Atualizar agora para continuar tudo funcionando.” A atualização
+  mantém lembretes, contatos e consentimentos.
+- **Suporte:** “Peça ajuda tocando em Preciso de ajuda no Modo Cuidador. Você
+  pode exportar o diagnóstico ou autorizar uma sessão de suporte temporária.”
 - **Lista vazia (cuidador):** texto explicativo + botão de ação (ex.: “Aplicar
   rotina de remédios da Dona Zete”).
 - **Confirmação de ação sensível (cuidador):** explicar consequência em uma
@@ -284,6 +365,11 @@ existentes em `scripts/lembretes-mae.sh`, `internal/server/help.go` e
   remédio. Desligar?”).
 
 ## 8. Adaptações por plataforma na UX
+
+Ordem de entrega: **Android primeiro** (MVP operacional e piloto com a família
+no Android/A56), **iOS em seguida** com as limitações explicitadas. A
+experiência visual e os textos são compartilhados via Compose Multiplatform;
+as diferenças de sistema abaixo ficam na camada fina de plataforma.
 
 | Situação | Android | iOS |
 |---|---|---|

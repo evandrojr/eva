@@ -5,8 +5,14 @@
 ### 1.1 Objetivo geral
 
 Entregar uma **Eva** que caiba no bolso da Dona Zete e na rotina da família:
-um aplicativo para Android e iOS que fala, escuta, lembra, localiza, avisa e
-pede socorro, com a mesma persona e as mesmas regras do EVA atual.
+um aplicativo para Android e iOS (entrega **Android primeiro**, iOS em
+seguida) que fala, escuta, lembra, localiza, avisa e pede socorro, com a mesma
+persona e as mesmas regras do EVA atual.
+
+A Eva também precisa **servir outras pessoas além da mãe do dono**: qualquer
+família deve conseguir instalar e usar o app como produto **standalone**, sem
+Termux, sem terminal, sem scripts e sem SSH. O Termux fica restrito ao modo
+legado/avançado do A56 atual e ao suporte técnico remoto (QA-01 decidida).
 
 ### 1.2 Objetivos específicos
 
@@ -22,8 +28,16 @@ pede socorro, com a mesma persona e as mesmas regras do EVA atual.
    EVA atual, com persona, memória e regras de saúde iguais às da Alexa/Web.
 5. **Operação familiar:** familiares configuram contatos, horários e canais no
    modo Cuidador, consultam histórico e recebem resumo diário às 21h30.
-6. **Privacidade por padrão:** dados sensíveis ficam no aparelho/servidor da
-   família; integrações externas são opcionais, explícitas e auditáveis.
+6. **Privacidade por padrão:** dados sensíveis ficam no aparelho/backend
+   confiável da família; integrações externas são opcionais, explícitas e
+   auditáveis.
+7. **Instalação e uso simples para qualquer família:** app standalone
+   (loja/APK), onboarding guiado, pareamento por QR/código do cuidador,
+   permissões explicadas passo a passo, atualização automática e configuração
+   remota pelo Modo Cuidador autenticado — **nunca pedir linha de comando**.
+8. **Termux como legado/avançado:** o A56 atual com Termux continua funcionando
+   e pode ser acessado remotamente para suporte, mas não é requisito de
+   instalação, uso, pareamento ou atualização para usuários comuns.
 
 ### 1.3 Métricas de sucesso propostas
 
@@ -34,6 +48,8 @@ pede socorro, com a mesma persona e as mesmas regras do EVA atual.
 | Falsa emergência por ruído/eco do próprio TTS | 0 em bateria de testes de voz; cooldown de 60 s e deduplicação ativos |
 | Pedido de ajuda com localização anexada | ≥ 95% quando GPS/rede disponíveis em até 90 s |
 | Satisfação da cuidadora/família no piloto | ≥ 4 de 5 em usabilidade e confiança |
+| Instalação e primeiro uso por usuário comum (sem ajuda técnica) | concluir em ≤ 5 min, sem terminal/SSH/scripts, usando loja/APK + QR/código |
+| Configuração remota pelo cuidador | feita de outro aparelho autenticado em ≤ 60 s, sem VPN/Tailscale/SSH |
 | Incidentes de vazamento de token/dado sensível em log | 0 |
 
 ## 2. Personas
@@ -88,14 +104,32 @@ pede socorro, com a mesma persona e as mesmas regras do EVA atual.
 
 - Configura dispositivo, permissões, contatos, remédios, gateway, Telegram e
   Alexa; consulta logs; exporta/apaga dados.
-- Acessa o **Modo Cuidador** protegido por PIN/biometria.
+- Acessa o **Modo Cuidador** protegido por PIN/biometria e, para uso remoto,
+  por **conta autenticada do cuidador** (login/OTP, papéis e sessões
+  revogáveis), com sincronização segura pelo backend/pareamento.
 - Não é o usuário principal da tela inicial; a interface padrão é a da Dona Zete.
+- Não precisa saber terminal, SSH, Tailscale, URL de servidor ou editar
+  arquivos: no caminho comum, configura tudo pelo app/portal simples.
 
 ### 2.5 Persona secundária — aparelho da família (opcional)
 
 - Um celular Android/iOS de familiar pode rodar o app em modo Cuidador para
   receber notificações, responder recados e acompanhar status, sem executar
   os alertas de dispositivo da Dona Zete.
+- Esse aparelho entra com a conta do cuidador e sincroniza pelo backend; não
+  depende de estar na mesma rede nem de VPN.
+
+### 2.6 Persona secundária — outra família / usuário comum (standalone)
+
+- Família que nunca ouviu falar de Termux, servidor ou linha de comando:
+  instala a Eva pela loja (ou APK), abre o app, segue o onboarding guiado em
+  português, pareia com QR/código e recebe atualização automática.
+- O cuidador pode ser uma pessoa com pouco letramento técnico: configura
+  remédios, contatos e permissões tocando em cartões explicados, e pode
+  configurar à distância pelo próprio celular autenticado.
+- O suporte técnico é acionado por botão/“Preciso de ajuda”, não por terminal;
+  Tailscale/SSH existem apenas como ferramenta avançada de suporte no host
+  legado, nunca como passo exigido do usuário.
 
 ## 3. Jornada e cenários principais
 
@@ -186,6 +220,25 @@ pede socorro, com a mesma persona e as mesmas regras do EVA atual.
 3. O histórico fica associado à sessão `voz`/dispositivo e aparece no modo
    Cuidador.
 
+### 3.9 Cenário I — Instalação standalone e pareamento por QR/código
+
+1. O cuidador instala a Eva na loja/APK, abre o app e escolhe “Sou cuidador”;
+   cria/entra na conta, aceita privacidade e configura perfil, rotina e
+   contatos. O backend é provisionado automaticamente — sem servidor, terminal,
+   scripts ou SSH.
+2. No aparelho da pessoa cuidada, instala a Eva pela loja/APK, escolhe “Vou
+   usar a Eva” e escaneia o QR ou digita o código de 6 dígitos exibido pelo
+   cuidador.
+3. O app explica permissões uma a uma (notificações, microfone, localização,
+   telefone/SMS, bateria/atividade, alarmes exatos) com “Permitir”/“Agora
+   não”; negar não trava.
+4. O app carrega a rotina (ex.: Dona Zete), mostra texto grande e rodada de
+   teste (`dry_run`); ao final, “Pronto! Agora é só usar.”
+5. O cuidador pode alterar remédios, contatos e canais do próprio aparelho
+   autenticado; o aparelho da pessoa cuidada sincroniza com segurança quando
+   houver rede. O modo legado/Termux só aparece se o cuidador avançado optar
+   por conectar o Core atual no A56/host.
+
 ## 4. Persona de voz e regras de conteúdo
 
 - Tratar por **Dona Zete** ou **Zete**; linguagem simples, calorosa, baiana,
@@ -223,6 +276,9 @@ pede socorro, com a mesma persona e as mesmas regras do EVA atual.
 | Voz/wake word | Sim | Android sempre ativo via serviço; iOS limitado a primeiro plano/Siri/Shortcuts |
 | OpenGate/HermesGate/gateway | Sim | Configurados no Eva Core; app só conversa com o core |
 | Privacidade/segurança/LGPD | Sim | Ver documento 07 |
+| Instalação standalone sem Termux/terminal/scripts/SSH | Sim (novo, decidido em QA-01) | Loja/APK, onboarding guiado, QR/código, permissões passo a passo, atualização automática |
+| Configuração remota pelo cuidador autenticado | Sim (novo) | Conta + sincronização segura pelo backend/pareamento; Tailscale/SSH só suporte avançado |
+| Modo legado/Termux no A56 atual | Sim (compatibilidade) | Mantido como opção legado/avançado e suporte técnico remoto; não exigido do usuário comum |
 
 ## 6. Não objetivos (MVP)
 
@@ -231,6 +287,9 @@ pede socorro, com a mesma persona e as mesmas regras do EVA atual.
   o EVA orienta e mostra o número).
 - Substituir a Alexa ou fazer o Echo falar sem comando/lembrete da Amazon.
 - Rodar shell/terminal irrestrito no iPhone ou no Android comum.
+- Exigir Termux, terminal, scripts, SSH, edição de arquivos, URL de servidor
+  ou variáveis de ambiente do usuário comum para instalar, parear, usar,
+  atualizar ou configurar a Eva pelo cuidador.
 - Publicar a Web UI/terminal do EVA na internet aberta.
 - Diagnóstico ou prescrição médica; o app apenas lembra e registra.
 - Suporte a múltiplos idiomas, tablet/watch/desktop nesta fase.

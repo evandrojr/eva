@@ -12,6 +12,13 @@ Definir, em português do Brasil, uma nova Eva que rode como aplicativo nativo
 em **Android** e **iOS**, preservando as funcionalidades já construídas no EVA
 atual (Go + Termux) e no gateway da casa (OpenGate/HermesGate/AI-gatiator).
 
+**Direção decidida (QA-01):** a Eva precisa servir outras pessoas além da mãe
+do dono. Para usuários comuns, a Eva é um **app standalone** que se instala
+sem Termux, sem terminal, sem scripts e sem SSH — por loja de aplicativos ou
+APK, com onboarding guiado, pareamento por QR/código do cuidador e atualização
+automática. O Termux permanece apenas como **modo legado/avançado** para o A56
+atual da mãe e para suporte técnico remoto.
+
 A Eva Mobile deve ser capaz de:
 
 - acompanhar a **Dona Zete** (87 anos, Salvador, pós-AVC, ouve menos do lado
@@ -59,7 +66,7 @@ relevantes:
 |---|---|
 | [01-visao-personas-rotina.md](01-visao-personas-rotina.md) | Objetivos, personas, rotina da Dona Zete, cenários e não objetivos |
 | [02-requisitos-funcionais.md](02-requisitos-funcionais.md) | Requisitos funcionais numerados (`FR-xx`) e não funcionais (`NFR-xx`) |
-| [03-arquitetura-plataformas.md](03-arquitetura-plataformas.md) | Arquitetura recomendada, comparação Flutter × React Native × KMP/Swift e limitações Android/iOS |
+| [03-arquitetura-plataformas.md](03-arquitetura-plataformas.md) | Arquitetura recomendada (**Kotlin Multiplatform + Compose Multiplatform**, Android primeiro e iOS depois), comparação atualizada com Flutter/React Native e limitações Android/iOS |
 | [04-modelo-de-dados.md](04-modelo-de-dados.md) | Entidades, schemas, armazenamento local/servidor, retenção e migração dos JSONs atuais |
 | [05-api-contratos-gateways.md](05-api-contratos-gateways.md) | API Mobile Eva v1, eventos, contratos de ajuda/localização, integração OpenGate/HermesGate/gateway, Alexa e Telegram |
 | [06-ux-acessibilidade.md](06-ux-acessibilidade.md) | UX para idosa em pt-BR, fluxos, textos falados, acessibilidade e modos Dona Zete/Cuidador |
@@ -75,11 +82,15 @@ perguntas abertas da seção 5.
 
 | Tema | Decisão proposta |
 |---|---|
-| Stack | **Flutter** (Dart) para UI e orquestração + camada nativa fina em Kotlin (Android) e Swift (iOS) para telefonia, SMS, segundo plano, notificações críticas, wake word e localização |
-| Backend | Manter o **EVA Go existente** como cérebro/servidor confiável (“Eva Core”), expondo uma **API Mobile v1 autenticada**. O app nunca guarda chaves de LLM, token do bot Telegram ou token da skill Alexa |
-| Onde o Eva Core roda | No aparelho Android/Termux da Dona Zete (como hoje) ou em host da casa/servidor, acessível por HTTPS/Tailscale. O app conecta por saída (cliente), inclusive no iOS |
-| Offline | Funções críticas (lembretes, classificação de socorro, TTS, notificações, registro local) funcionam **offline-first**; LLM/Telegram dependem de rede e têm fila/idempotência |
-| Classificador de ajuda | Regras determinísticas portadas de `internal/help/classify.go` para Dart, com os mesmos vetores de teste; o LLM nunca decide emergência |
+| Stack | **Kotlin Multiplatform + Compose Multiplatform** compartilhando UI e domínio em Kotlin; **Android nativo em Kotlin** (alvo primeiro) e **camada fina em Swift** no iOS (chamadas/SMS, segundo plano, notificações, TTS, GPS, wake word). **Flutter não é obrigatório**; trade-offs registrados no doc 03. Núcleo local determinístico em Kotlin/nativo embutido no app; Eva Core permanece em Go |
+| Backend | **Eva Core (Go)** como cérebro/servidor confiável, expondo a **API Mobile v1 autenticada**. Para usuários comuns roda **hospedado** (serviço gerenciado, provisionado pelo onboarding, sem administração de servidor); também pode ser embutido/serviço local em modo avançado ou legado. O app nunca guarda chaves de LLM, token do bot Telegram ou token da skill Alexa |
+| Onde o Eva Core roda | **Padrão (usuário comum):** hospedado/gerenciado, acessado por HTTPS; o QR de pareamento já traz o endpoint, sem digitar URL/token. **Avançado/legado:** host da família (Docker/local) ou A56 com Termux atual, via HTTPS/Tailscale. O app conecta por saída (cliente), inclusive no iOS |
+| Instalação e uso | **Sem Termux, terminal, scripts ou SSH** no caminho do usuário comum: loja (Google Play/App Store) ou APK assinado; onboarding guiado em pt-BR; pareamento por QR/código de 6 dígitos gerado pelo cuidador; permissões explicadas uma a uma; **atualização automática** |
+| Modo legado/Termux | Apenas para o A56 atual da Dona Zete (e quem optar explicitamente) e para suporte técnico remoto; não é requisito para instalar, usar, parear ou atualizar o app |
+| Cuidador e configuração remota | **Modo Cuidador autenticado** (conta do cuidador com login/OTP, papéis e sessões revogáveis) e sincronização segura pelo backend/pareamento; o cuidador pode configurar e acompanhar de outro aparelho sem VPN. Tailscale/SSH ficam só como opção avançada de suporte |
+| Atualizações | Loja (automática) ou verificador de atualização para APK assinado, com migração local transacional e aviso no Modo Cuidador; nunca atualização dinâmica de código |
+| Offline | Funções críticas (lembretes, classificação de socorro, TTS, notificações, registro local) funcionam **offline-first** no núcleo embutido do app; LLM/Telegram/sync dependem de rede/backend e têm fila/idempotência |
+| Classificador de ajuda | Regras determinísticas portadas de `internal/help/classify.go` para Kotlin comum, com os mesmos vetores de teste; o LLM nunca decide emergência |
 | Contatos de socorro | Ordem padrão: **Evandro → Ana Paula → Amanda**, configuráveis no modo Cuidador; números reais ficam fora do repositório |
 | Remédios | Fonte da rotina atual (`scripts/lembretes-mae.sh`), lembrete único sem confirmação, sem “já tomei”, corte às 21:00 para lembretes de remédio |
 | Resumo diário | Novo recurso: gerado/agendado às **21:30**, separado dos lembretes de remédio (não conta como lembrete para o corte das 21:00) |
@@ -87,7 +98,8 @@ perguntas abertas da seção 5.
 | Alexa | Manter a skill Alexa-hosted atual e o backend; o app não tenta embutir a Alexa. O app pode exibir status/ajustes e lembrar que o Echo continua separado |
 | Lojas | Android: teste interno/fechado ou APK privado primeiro; iOS: TestFlight/lista privada ou App Store com justificativas de privacidade. Publicação aberta é decisão posterior do dono |
 | Idioma | Português do Brasil apenas no MVP; textos, TTS e permissões em pt-BR |
-| Plataformas mínimas propostas | Android 10+ (API 29+) e iOS 16+ (aberto para ajuste conforme aparelhos reais) |
+| Plataformas mínimas propostas | Android 10+ (API 29+) e iOS 16+ (aberto para ajuste conforme aparelhos reais); entrega **Android primeiro**, iOS em seguida |
+| Ordem de plataformas | **Android primeiro** (MVP operacional, piloto e distribuição), **iOS depois** com camada Swift fina e limitações explícitas |
 
 ## 5. Perguntas abertas para o dono
 
@@ -96,7 +108,7 @@ marca o ponto para confirmação. Responder antes da fase indicada evita retraba
 
 | # | Pergunta | Default da spec | Fase que precisa da resposta |
 |---|---|---|---|
-| QA-01 | O app substitui o Termux no Android ou convive com ele? Em qual aparelho/servidor roda o Eva Core? | Convive: Eva Core continua no A56/host; app é cliente + agente de dispositivo | F1 |
+| QA-01 | O app substitui o Termux no Android ou convive com ele? Em qual aparelho/servidor roda o Eva Core? | **Decidida pelo dono:** para usuários comuns a Eva é um app **standalone** sem Termux, terminal, scripts ou SSH; Core hospedado por padrão (ou embutido/serviço local em modo avançado). Termux fica apenas como modo legado/avançado no A56 atual e suporte técnico remoto | Resolvida (docs 01–10) |
 | QA-02 | Quais são os números reais de Evandro, Ana Paula e Amanda (com DDD/país) e quais estão confirmados (`pending`)? | Ordem Evandro → Ana Paula → Amanda; números só em configuração local do Cuidador | F2/F4 |
 | QA-03 | Qual é a data de início da janela de 5 dias de Prednisona e Labirin? O script usa `2026-12-21`. | Data configurável; default inicial `2026-12-21` | F2 |
 | QA-04 | Quem recebe o resumo diário das 21h30, por qual canal e com qual conteúdo? Deve ser falado no celular? | Telegram para o primeiro `allowed_users` + registro no app (modo Cuidador); sem fala às 21h30 | F2 |
@@ -115,15 +127,29 @@ marca o ponto para confirmação. Responder antes da fase indicada evita retraba
 ## 6. Glossário
 
 - **Eva Core:** servidor Go existente (ou evolução dele) que concentra agente,
-  Telegram, Alexa, configuração e sincronização.
-- **Eva Mobile:** novo aplicativo Flutter Android/iOS especificado aqui.
+  Telegram, Alexa, configuração e sincronização. Pode rodar **hospedado**
+  (padrão para usuários comuns), como serviço local embutido/avançado ou no
+  modo legado/Termux do A56.
+- **Eva Mobile:** novo aplicativo **Kotlin Multiplatform + Compose Multiplatform** (Android nativo em Kotlin primeiro; camada fina em Swift no iOS depois) especificado aqui.
+- **Eva Standalone:** instalação e uso padrão do app, sem Termux, terminal,
+  scripts ou SSH; inclui núcleo local determinístico embutido.
 - **Modo Dona Zete:** interface simplificada, voz primeiro, botões grandes.
-- **Modo Cuidador:** área protegida por PIN/biometria para configurar e auditar.
+- **Modo Cuidador:** área protegida por PIN/biometria para configurar e auditar;
+  com conta autenticada e papéis para acesso local e remoto.
+- **Pareamento por QR/código:** código temporário de uso único gerado pelo
+  cuidador (ou pelo Core) para vincular o aparelho ao perfil; nunca exige URL,
+  token ou comando manual.
+- **Modo legado/Termux:** uso do Eva Core atual no A56 da mãe ou em host
+  avançado; compatibilidade mantida, não requisito para usuários comuns.
+- **Sessão de suporte:** autorização temporária, auditável e revogável para
+  diagnóstico remoto; Tailscale/SSH são opção avançada, não requisito.
 - **Recado / Ajuda / Emergência:** níveis do pedido de ajuda já existentes;
   Emergência vence todos, Ajuda espera 5 min por resposta antes de escalar.
 - **Gateways:** OpenGate (`opencode`), HermesGate (`hermes`), AI-gatiator ou
   qualquer API OpenAI-compatível configurada pelo dono.
-- **Eva Core local:** instância no celular Android (Termux) ou em host da casa.
+- **Eva Core local:** instância no celular Android (Termux, legado) ou em host
+  da casa; no modo standalone padrão o Core fica hospedado e o núcleo local do
+  app garante as funções offline.
 
 ## 7. Regra de ouro de escopo
 
