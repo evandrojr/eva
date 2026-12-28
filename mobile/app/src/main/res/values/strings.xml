@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">Eva</string>
+    <string name="channel_reminders">Lembretes de remédios</string>
+    <string name="channel_reminders_desc">Avisos exatos dos remédios da rotina, com som e voz.</string>
+    <string name="channel_help">Socorro</string>
+    <string name="channel_help_desc">Alertas de ajuda e ligações para a família.</string>
+    <string name="channel_alerts">Alertas do celular</string>
+    <string name="channel_alerts_desc">Avisos de bateria baixa e celular parado.</string>
+    <string name="channel_summary">Resumo do dia</string>
+    <string name="channel_summary_desc">Resumo determinístico das 21h30 para o cuidador.</string>
+    <string name="channel_service">Eva em funcionamento</string>
+    <string name="channel_service_desc">Aviso discreto de que os lembretes e o socorro estão ativos.</string>
+    <string name="notification_reminder_title">Lembrete</string>
+    <string name="notification_summary_title">Resumo do dia</string>
+    <string name="notification_service_title">Eva está pronta</string>
+    <string name="notification_service_text">Lembretes e socorro funcionando. Não desative a otimização de bateria nem desligue a Eva.</string>
+    <string name="action_repeat_voice">Ouvir de novo</string>
+    <string name="action_stop_voice">Parar voz</string>
+    <string name="action_cancel_help">Cancelar pedido</string>
+    <string name="action_open_app">Abrir Eva</string>
+    <string name="action_battery_settings">Não economizar bateria</string>
+</resources>
